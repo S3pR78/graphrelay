@@ -3,8 +3,39 @@ import json
 import os
 import tomllib
 from contextlib import closing
-from http.client import HTTPException, HTTPSConnection
+from datetime import datetime, timezone
+from http.client import HTTPException, HTTPResponse, HTTPSConnection
 from pathlib import Path
+
+
+def rate_limit_message(response: HTTPResponse) -> str:
+    message = "OpenRouter: rate limit reached (HTTP 429)."
+    if response.getheader("X-Should-Retry", "").lower() == "false":
+        return f"{message} Check the token limit before retrying."
+
+    remaining = response.getheader("X-RateLimit-Remaining")
+    if remaining == "0":
+        message += " No requests left in this window."
+    else:
+        try:
+            metadata = json.load(response)["error"]["metadata"]
+        except (ValueError, KeyError, TypeError):
+            metadata = {}
+        if isinstance(metadata, dict) and (
+            metadata.get("provider_code") or metadata.get("provider_name")
+        ):
+            message += " The model provider reported the limit."
+
+    retry = response.getheader("Retry-After", "")
+    if retry.isdecimal() and len(retry) <= 9:
+        return f"{message} Retry after {int(retry)} seconds."
+
+    reset = response.getheader("X-RateLimit-Reset", "")
+    if reset.isdecimal() and len(reset) in (10, 13):
+        seconds = int(reset) / 1000 if len(reset) == 13 else int(reset)
+        when = datetime.fromtimestamp(seconds, tz=timezone.utc)
+        return f"{message} Limit resets at {when:%Y-%m-%d %H:%M:%S} UTC."
+    return f"{message} No retry time provided."
 
 
 def ask_openrouter(prompt: str, model: str, api_key: str) -> str:
@@ -19,6 +50,8 @@ def ask_openrouter(prompt: str, model: str, api_key: str) -> str:
             "POST", "/api/v1/chat/completions", json.dumps(payload), headers
         )
         response = connection.getresponse()
+        if response.status == 429:
+            raise RuntimeError(rate_limit_message(response))
         if response.status != 200:
             raise RuntimeError(f"OpenRouter request failed (HTTP {response.status}).")
         try:
