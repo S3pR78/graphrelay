@@ -1,5 +1,7 @@
 .venv/
 .ruff_cache/
+.pytest_cache/
+__pycache__/
 
 # Local environment variables and secrets
 .env
