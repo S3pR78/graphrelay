@@ -1,2 +1,16 @@
 provider = "openrouter"
 model = "openai/gpt-4.1-mini"
+
+[graphs.dbpedia]
+endpoint = "https://dbpedia.org/sparql"
+
+[graphs.dbpedia.prefixes]
+dbo = "http://dbpedia.org/ontology/"
+dbr = "http://dbpedia.org/resource/"
+
+[graphs.wikidata]
+endpoint = "https://query.wikidata.org/sparql"
+
+[graphs.wikidata.prefixes]
+wd = "http://www.wikidata.org/entity/"
+wdt = "http://www.wikidata.org/prop/direct/"

@@ -6,6 +6,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from http.client import HTTPException, HTTPResponse, HTTPSConnection
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 def rate_limit_message(response: HTTPResponse) -> str:
@@ -65,9 +66,52 @@ def ask_openrouter(prompt: str, model: str, api_key: str) -> str:
     return answer
 
 
+def graph_prompt(graphs: dict, name: str, question: str) -> tuple[str, str]:
+    if not isinstance(graphs, dict) or name not in graphs:
+        raise ValueError(f"Unknown graph '{name}'. Check [graphs] in config.toml.")
+
+    graph = graphs[name]
+    if not isinstance(graph, dict):
+        raise ValueError(f"config.toml: expected a [graphs.{name}] table.")
+
+    endpoint = graph.get("endpoint")
+    try:
+        url = urlsplit(endpoint if isinstance(endpoint, str) else "")
+        if (
+            url.scheme not in ("http", "https")
+            or not url.hostname
+            or url.username is not None
+            or url.port == 0
+            or any(char.isspace() for char in endpoint)
+        ):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"config.toml: invalid endpoint for '{name}'.") from None
+
+    prefixes = graph.get("prefixes")
+    if not isinstance(prefixes, dict) or not prefixes:
+        raise ValueError(f"config.toml: missing prefixes for '{name}'.")
+    declarations = []
+    for prefix, iri in prefixes.items():
+        if not isinstance(iri, str) or not iri.strip():
+            raise ValueError(f"config.toml: invalid prefix '{prefix}' for '{name}'.")
+        declarations.append(f"PREFIX {prefix}: <{iri}>")
+
+    prefix_block = "\n".join(declarations)
+    prompt = (
+        f"Write a SPARQL query for the {name} knowledge graph. "
+        "Return only the query, including any required PREFIX declarations.\n"
+        f"Available prefixes:\n{prefix_block}\nQuestion: {question}"
+    )
+    return endpoint, prompt
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Send a prompt to OpenRouter.")
     parser.add_argument("prompt", help="The prompt to send.")
+    parser.add_argument(
+        "--graph", help="Generate SPARQL for a graph configured in config.toml."
+    )
     parser.add_argument(
         "--dry-run", action="store_true", help="Show the settings and prompt locally."
     )
@@ -88,10 +132,22 @@ def main() -> None:
     if config["provider"] != "openrouter":
         parser.error("config.toml: only 'openrouter' is supported.")
 
+    prompt = args.prompt
+    if args.graph is not None:
+        try:
+            endpoint, prompt = graph_prompt(
+                config.get("graphs", {}), args.graph, prompt
+            )
+        except ValueError as error:
+            parser.error(str(error))
+
     if args.dry_run:
         print(f"Provider: {config['provider']}")
         print(f"Model: {config['model']}")
-        print(args.prompt)
+        if args.graph is not None:
+            print(f"Graph: {args.graph}")
+            print(f"Endpoint: {endpoint}")
+        print(prompt)
         return
 
     api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
@@ -101,7 +157,7 @@ def main() -> None:
         parser.error("Invalid OPENROUTER_API_KEY format.")
 
     try:
-        answer = ask_openrouter(args.prompt, config["model"], api_key)
+        answer = ask_openrouter(prompt, config["model"], api_key)
     except RuntimeError as error:
         parser.exit(1, f"{error}\n")
     except (OSError, HTTPException):
