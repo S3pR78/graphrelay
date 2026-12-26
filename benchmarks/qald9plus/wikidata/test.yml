@@ -1,0 +1,26 @@
+# QALD-9-Plus by Perevalov, Diefenbach, Usbeck and Both (CC BY 4.0).
+# https://creativecommons.org/licenses/by/4.0/
+# https://github.com/KGQA/QALD_9_plus/blob/b9fb0380902e6935efc9505170bc3652e8c242c1/data/qald_9_plus_test_wikidata.json
+# Adapted to AKSW YAML with the first English and German wording per question.
+dataset:
+  id: "urn:graphrelay:qald9plus:test:wikidata:"
+  prefix: qald9plus_wikidata
+  defaultNamespace: http://www.wikidata.org/prop/direct/
+
+questions:
+  - id: 143
+    question:
+      en: What is the area code of Berlin?
+      de: Wie ist die Vorwahl von Berlin?
+    features:
+      - SELECT
+      - DISTINCT
+    classes: []
+    properties:
+      - ":P473"
+    query:
+      sparql: |
+        SELECT DISTINCT ?string WHERE {
+          <http://www.wikidata.org/entity/Q64>
+            <http://www.wikidata.org/prop/direct/P473> ?string .
+        }
