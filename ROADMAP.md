@@ -28,17 +28,37 @@ reference query to the same configured SPARQL endpoint. This can be a public
 endpoint such as DBpedia or one provided by the challenge organizers.
 No local RDF store is required.
 
-1. Review the official `text2sparql-client` and the evaluation methods
-   published by mKGQAgent and GRASP. Check how each handles custom questions,
-   reference queries, and reproducible runs.
-2. Choose a benchmark whose questions and reference queries match the
-   selected graph. For one known question, verify that the evaluator accepts
-   the reference query and detects a query that returns incorrect results.
-3. Use the CLI to generate a SPARQL query for the same question. Compare
-   its results with the reference results to establish a first baseline.
-4. Measure precision, recall, and F1 on a fixed test set. Include nDCG when
-   result order matters. Keep test questions and reference queries out of
-   prompt examples.
+### Baseline architecture
+
+- Keep generation in the GraphRelay CLI. Use the [AKSW client v2.1.0](https://github.com/AKSW/text2sparql-client/tree/v2.1.0)
+  for query execution and scoring. It accepts saved predictions, so we can
+  skip the HTTP service used by [mKGQAgent](https://github.com/WSE-research/text2sparql-agent).
+- Keep questions, IDs, languages, and reference queries in a fixed AKSW
+  YAML test set. Give the model only the current question and graph context.
+  Keep test cases out of prompt examples.
+- Save predictions as a JSON array with `qname` and `query` per answer.
+  Run `text2sparql query` twice with the same endpoint and language, once
+  for references and once with the saved answers. Capture errors separately
+  during execution because the client can turn failures into empty results.
+- Run `text2sparql evaluate` on the saved result sets. Report precision,
+  recall, and F1 per question and overall using the AKSW scoring rules.
+- Follow [GRASP](https://ad-publications.informatik.uni-freiburg.de/grasp/text2sparql-2026/)
+  in keeping predictions, results, errors, and scores separate. Record the
+  test set and prompt versions, graph version if known, endpoint, language,
+  model, client version, command, date, and runtime. Re-score saved results
+  without contacting the model or endpoint again.
+
+### Verification steps
+
+1. Choose a matching graph, endpoint, and test set. Start with one
+   single-column SELECT question with a non-empty reference result.
+   Expect F1 = 1 for the reference and F1 = 0 for a valid query with
+   disjoint results. Distinguish errors from valid empty answers.
+2. Generate a query for the same question with the CLI, then measure the
+   baseline on a fixed test set. Report failed cases and the number scored.
+3. For questions marked `RESULT_ORDER_MATTERS`, verify that reversing the
+   correct ranking lowers nDCG before reporting it. The client's default
+   conversion assigns equal scores to all returned values.
 
 ## Later – Validation and repair
 
