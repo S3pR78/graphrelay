@@ -48,6 +48,39 @@ No local RDF store is required.
   model, client version, command, date, and runtime. Re-score saved results
   without contacting the model or endpoint again.
 
+### Multiple knowledge graphs (planned)
+
+Keep `provider` and `model` at the top of `config.toml`. Add graph settings
+and benchmark files as separate tables. Example paths refer to future AKSW
+YAML files converted from the QALD-9-Plus test split.
+
+```toml
+[graphs.dbpedia]
+endpoint = "https://dbpedia.org/sparql"
+prefixes = { dbo = "http://dbpedia.org/ontology/", dbr = "http://dbpedia.org/resource/" }
+
+[graphs.wikidata]
+endpoint = "https://query.wikidata.org/sparql"
+prefixes = { wd = "http://www.wikidata.org/entity/", wdt = "http://www.wikidata.org/prop/direct/" }
+
+[benchmarks.qald9plus.test]
+dbpedia = "benchmarks/qald9plus/dbpedia/test.yml"
+wikidata = "benchmarks/qald9plus/wikidata/test.yml"
+```
+
+- Keep plain prompts and `--dry-run` working without graph settings. For
+  SPARQL generation, `--graph` selects the graph name and prefixes for the
+  prompt. A dry run shows the selection without making network requests.
+- For evaluation, select the graph, benchmark, split, and language explicitly.
+  Resolve paths relative to `config.toml`. Use the selected graph's endpoint
+  for both queries. Keep reference queries and answers out of the prompt.
+- Reject unknown graphs, invalid endpoint URLs, and missing benchmark
+  mappings before any request. Never fall back to another graph.
+- Compare runs by benchmark, split, question ID, and language. Score each
+  graph against its own reference and record the graph key with the results.
+  Use the same question wording across graphs and exclude overlapping test
+  questions from prompt examples.
+
 ### Verification steps
 
 1. Choose a matching graph, endpoint, and test set. Start with one
