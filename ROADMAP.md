@@ -93,8 +93,39 @@ wikidata = "benchmarks/qald9plus/wikidata/test.yml"
    correct ranking lowers nDCG before reporting it. The client's default
    conversion assigns equal scores to all returned values.
 
-## Later – Validation and repair
+## Long-term vision – An agentic Text2SPARQL system
 
-Use baseline errors to guide the next steps. Add a validator first, then
-a repair agent. After each change, compare answer quality and runtime
-against the baseline on the same test set.
+Users should be able to ask a question in the CLI, ChatGPT, or Claude,
+choose a knowledge graph, and inspect both the answer and the SPARQL
+query that produced it. All three clients should use the same Python
+pipeline, with configurable models and graph endpoints.
+
+The milestones below are tentative. After each change to the pipeline,
+compare answer quality, runtime, and model calls against the v0.2.0
+baseline using the same held-out questions and endpoints for each graph.
+
+### Validation and repair
+
+- **v0.3.0 – Validator.** Check generated SPARQL before execution and
+  report syntax errors and undefined prefixes.
+- **v0.4.0 – Repair agent.** Use validation and execution errors to
+  revise a query. Validate each revision, limit retries, and report
+  unresolved failures.
+- **v0.5.0 – Additional agents.** Use recurring baseline errors to decide
+  whether to add schema discovery, entity linking, or other capabilities.
+- **v0.6.0 – Coordination.** Decide when to call each agent or tool and
+  when to stop. Record the steps so failures can be reproduced.
+
+### Access from ChatGPT and Claude
+
+- **v0.7.0 – MCP server.** Expose the shared pipeline through the Model
+  Context Protocol (MCP). Let clients list configured graphs and submit a
+  question with a graph ID. Return the generated SPARQL, results, and any
+  errors. Keep credentials on the server.
+- **v0.8.0 – Installable GraphRelay skill.** Package instructions for
+  ChatGPT and Claude on selecting a graph, calling the MCP tools, and
+  presenting the answer with its query. Document and test installation
+  and connection to the server in each client.
+- **v1.0.0 – End-to-end verification.** Run the same questions through
+  the CLI, ChatGPT, and Claude on DBpedia and Wikidata. Verify the answers
+  against each graph's references and publish results and known limitations.
