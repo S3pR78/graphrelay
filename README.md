@@ -1,14 +1,14 @@
 # GraphRelay
 
 GraphRelay is a Python project for translating natural language questions
-into SPARQL queries for knowledge graphs such as DBpedia. The current CLI
-sends a prompt to a model through OpenRouter and prints the reply.
-See the [roadmap](ROADMAP.md) for planned SPARQL evaluation.
+into SPARQL queries for knowledge graphs such as DBpedia. The CLI sends
+prompts through OpenRouter and evaluates generated queries against a
+configured SPARQL endpoint. See the [roadmap](ROADMAP.md).
 
 ## Installation
 
 You need Git, access to this repository, and Python 3.11 or newer.
-The CLI uses only the Python standard library. The examples use Bash
+Plain prompts use only the Python standard library. The examples use Bash
 and an SSH key configured for GitHub.
 
 ```bash
@@ -57,7 +57,7 @@ python3 cli.py "Reply with exactly: Hello GraphRelay"
 
 Keep `provider = "openrouter"` in [config.toml](config.toml) and replace
 `model` with an ID from the [OpenRouter catalog](https://openrouter.ai/models).
-For example, to try Flint 1.1, set the file to the following values.
+For example, to try Flint 1.1, edit just these two lines.
 
 ```toml
 provider = "openrouter"
@@ -66,3 +66,46 @@ model = "recursive/flint-v1.1:free"
 
 Repeat the dry run to confirm the new model ID, then send the same prompt.
 If you see HTTP 429, wait for the suggested retry interval, if provided.
+
+## Evaluate SPARQL
+
+From the repository root, use [uv](https://docs.astral.sh/uv/) to install
+the evaluation dependencies. The AKSW client runs in its own Python 3.12
+environment. Building it on Linux may require a C compiler.
+
+```bash
+test -d .venv || uv venv --python 3.13
+source .venv/bin/activate
+uv pip install --group evaluation
+CFLAGS=-std=gnu17 uv tool install --python 3.12 'text2sparql-client==2.1.0'
+text2sparql --version
+```
+
+Preview the questions and prompts offline. The included QALD-9-Plus sample
+contains one question per graph. Choose `dbpedia` or `wikidata`, and `de` or
+`en`. The default split is `test`. Paths in `[benchmarks.qald9plus.test]`
+are relative to `config.toml`.
+
+```bash
+python cli.py evaluate --graph dbpedia --benchmark qald9plus --language de --dry-run
+```
+
+Remove `--dry-run` to call OpenRouter once per question using the key above.
+Model charges may apply. To reuse saved queries without a key, replace
+`--dry-run` with `--answers path/to/answers.json`. Both modes run the reference
+and predicted queries against the same live endpoint. No local RDF store is
+needed. This baseline supports unranked SELECT questions without SERVICE or FROM.
+
+Each run creates a new local directory under
+`results/<benchmark>/<graph>/runs/`. It contains the settings and timings
+(`run.json`), raw responses, queries (`answers.json`), reference and predicted
+results, errors, and per-question and average precision, recall and F1
+(`metrics.json`). Only successful pairs count. Incomplete runs exit with
+an error. If no pair succeeded, there is no metrics file.
+
+To score saved results again offline, run this inside a successful run directory
+using the original language.
+
+```bash
+text2sparql evaluate graphrelay reference.json predicted.json -l "['de']"
+```

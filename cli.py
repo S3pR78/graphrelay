@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import sys
 import tomllib
 from contextlib import closing
 from datetime import datetime, timezone
@@ -106,16 +107,48 @@ def graph_prompt(graphs: dict, name: str, question: str) -> tuple[str, str]:
     return endpoint, prompt
 
 
+def read_api_key(parser) -> str:
+    api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if not api_key:
+        parser.error("Set OPENROUTER_API_KEY in this shell or use --dry-run.")
+    if not api_key.isascii() or not api_key.isprintable() or " " in api_key:
+        parser.error("Invalid OPENROUTER_API_KEY format.")
+    return api_key
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Send a prompt to OpenRouter.")
-    parser.add_argument("prompt", help="The prompt to send.")
-    parser.add_argument(
-        "--graph", help="Generate SPARQL for a graph configured in config.toml."
-    )
+    evaluating = sys.argv[1:2] == ["evaluate"]
+    if evaluating:
+        parser = argparse.ArgumentParser(
+            prog=f"{Path(sys.argv[0]).name} evaluate",
+            description="Evaluate a benchmark against a configured SPARQL endpoint.",
+        )
+        parser.add_argument("--graph", required=True)
+        parser.add_argument("--benchmark", required=True)
+        parser.add_argument(
+            "--language", required=True, help="Question language, e.g. de."
+        )
+        parser.add_argument(
+            "--split", default="test", help="Benchmark split (default: test)."
+        )
+        parser.add_argument(
+            "--answers",
+            type=Path,
+            help="Reuse an AKSW answers.json instead of calling OpenRouter.",
+        )
+    else:
+        parser = argparse.ArgumentParser(
+            description="Send a prompt to OpenRouter.",
+            epilog="For benchmark runs, see 'python cli.py evaluate --help'.",
+        )
+        parser.add_argument("prompt", help="The prompt to send.")
+        parser.add_argument(
+            "--graph", help="Generate SPARQL for a graph configured in config.toml."
+        )
     parser.add_argument(
         "--dry-run", action="store_true", help="Show the settings and prompt locally."
     )
-    args = parser.parse_args()
+    args = parser.parse_args(sys.argv[2:] if evaluating else sys.argv[1:])
 
     config_path = Path(__file__).with_name("config.toml")
     try:
@@ -132,36 +165,48 @@ def main() -> None:
     if config["provider"] != "openrouter":
         parser.error("config.toml: only 'openrouter' is supported.")
 
-    prompt = args.prompt
-    if args.graph is not None:
-        try:
-            endpoint, prompt = graph_prompt(
-                config.get("graphs", {}), args.graph, prompt
-            )
-        except ValueError as error:
-            parser.error(str(error))
-
-    if args.dry_run:
-        print(f"Provider: {config['provider']}")
-        print(f"Model: {config['model']}")
-        if args.graph is not None:
-            print(f"Graph: {args.graph}")
-            print(f"Endpoint: {endpoint}")
-        print(prompt)
-        return
-
-    api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
-    if not api_key:
-        parser.error("Set OPENROUTER_API_KEY in this shell or use --dry-run.")
-    if not api_key.isascii() or not api_key.isprintable() or " " in api_key:
-        parser.error("Invalid OPENROUTER_API_KEY format.")
+    def make_prompt(question):
+        if args.graph is None:
+            return None, question
+        return graph_prompt(config.get("graphs", {}), args.graph, question)
 
     try:
-        answer = ask_openrouter(prompt, config["model"], api_key)
+        if evaluating:
+            from evaluation import evaluate
+
+            key = None if args.dry_run or args.answers else read_api_key(parser)
+            evaluate(
+                args,
+                config,
+                config_path.parent,
+                make_prompt,
+                lambda prompt: ask_openrouter(prompt, config["model"], key),
+            )
+            return
+
+        endpoint, prompt = make_prompt(args.prompt)
+        if args.dry_run:
+            print(f"Provider: {config['provider']}")
+            print(f"Model: {config['model']}")
+            if args.graph is not None:
+                print(f"Graph: {args.graph}")
+                print(f"Endpoint: {endpoint}")
+            print(prompt)
+            return
+        answer = ask_openrouter(prompt, config["model"], read_api_key(parser))
+    except ModuleNotFoundError as error:
+        parser.error(f"Missing {error.name}. Run 'uv pip install --group evaluation'.")
+    except ValueError as error:
+        parser.error(str(error))
     except RuntimeError as error:
         parser.exit(1, f"{error}\n")
-    except (OSError, HTTPException):
-        parser.exit(1, "Could not reach OpenRouter. Check your connection and retry.\n")
+    except (OSError, HTTPException) as error:
+        message = (
+            str(error)
+            if evaluating
+            else "Could not reach OpenRouter. Check your connection and retry."
+        )
+        parser.exit(1, f"{message}\n")
     print(answer)
 
 

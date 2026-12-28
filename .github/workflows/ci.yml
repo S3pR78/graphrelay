@@ -23,7 +23,7 @@ jobs:
 
       - name: Install development tools
         # Keep Ruff in sync with .pre-commit-config.yaml.
-        run: uv pip install --group dev ruff==0.17.8
+        run: uv pip install --group dev --group evaluation ruff==0.17.8
 
       - name: Lint with Ruff
         run: ruff check .

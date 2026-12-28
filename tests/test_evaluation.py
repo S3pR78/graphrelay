@@ -1,0 +1,194 @@
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+import cli
+import evaluation
+
+ROOT = Path(__file__).resolve().parents[1]
+PREDICTION = 'SELECT ?x WHERE { VALUES ?x { "030" } }'
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    shutil.copy(ROOT / "config.toml", tmp_path)
+    shutil.copytree(ROOT / "benchmarks", tmp_path / "benchmarks")
+    monkeypatch.setattr(cli, "__file__", str(tmp_path / "cli.py"))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(
+        cli, "ask_openrouter", lambda *_: pytest.fail("Live model call")
+    )
+    monkeypatch.setattr(
+        evaluation, "aksw", lambda *_: pytest.fail("Unexpected AKSW call")
+    )
+    return tmp_path
+
+
+def run(monkeypatch, graph, *options):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "cli.py",
+            "evaluate",
+            "--graph",
+            graph,
+            "--benchmark",
+            "qald9plus",
+            "--language",
+            "de",
+            *options,
+        ],
+    )
+    cli.main()
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+@pytest.mark.parametrize("graph", ["dbpedia", "wikidata"])
+def test_preview_is_offline(project, monkeypatch, capsys, graph):
+    run(monkeypatch, graph, "--dry-run")
+    output = capsys.readouterr().out
+    assert "Wie ist die Vorwahl von Berlin?" in output
+    assert "SELECT DISTINCT" not in output
+    assert not (project / "results").exists()
+
+
+def test_checks_all_questions_before_generation(project, monkeypatch, capsys):
+    path = project / "benchmarks/qald9plus/dbpedia/test.yml"
+    data = yaml.safe_load(path.read_text())
+    data["questions"].append({"id": 144, "question": {"en": "English only"}})
+    path.write_text(yaml.safe_dump(data))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    with pytest.raises(SystemExit) as exc:
+        run(monkeypatch, "dbpedia")
+    assert exc.value.code == 2
+    assert "missing question" in capsys.readouterr().err
+
+
+def test_generate_and_score(project, monkeypatch, capsys):
+    key = "qald9plus_dbpedia:143-de"
+    calls = []
+
+    def generate(prompt, model, api_key):
+        assert api_key == "test-key"
+        assert "Vorwahl von Berlin" in prompt and "areaCode" not in prompt
+        return f"```sparql\n{PREDICTION}\n```"
+
+    def aksw(*args):
+        if args[0] == "--version":
+            return "text2sparql 2.1.0 (Python 3.12)"
+        assert args[args.index("-l") + 1] == "['de']"
+        if args[0] == "query":
+            calls.append(args[args.index("-e") + 1])
+            assert "areaCode" in read(args[1])["questions"][0]["query"]["sparql"]
+            if "-a" in args:
+                assert read(args[-1]) == [{"qname": key, "query": PREDICTION + "\n"}]
+            return json.dumps({key: {"030": 1}})
+        assert args[:2] == ("evaluate", "graphrelay")
+        assert read(args[2]) == read(args[3]) == {key: {"030": 1}}
+        scores = {"set_P": 1.0, "set_recall": 1.0, "set_F": 1.0}
+        return json.dumps({key: scores, "average": scores})
+
+    monkeypatch.setattr(cli, "ask_openrouter", generate)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr(evaluation, "aksw", aksw)
+    run(monkeypatch, "dbpedia")
+    assert calls == ["https://dbpedia.org/sparql"] * 2
+    assert "F1: 1.000" in capsys.readouterr().out
+    (folder,) = (project / "results/qald9plus/dbpedia/runs").iterdir()
+    assert read(folder / "run.json")["scored"] == 1
+    assert read(folder / "metrics.json")[key]["set_F"] == 1.0
+    assert read(folder / "errors.json") == {}
+    assert all("test-key" not in file.read_text() for file in folder.iterdir())
+
+
+def test_replay_separates_endpoint_errors_from_empty_results(project, monkeypatch):
+    key = "qald9plus_wikidata:143-de"
+    path = project / "saved.json"
+    path.write_text(json.dumps([{"qname": key, "query": PREDICTION}]))
+
+    def aksw(*args):
+        if args[0] == "--version":
+            return "text2sparql 2.1.0 (Python 3.12)"
+        assert args[0] == "query"
+        assert args[args.index("-e") + 1] == "https://query.wikidata.org/sparql"
+        if "-a" in args:
+            raise RuntimeError("HTTP 429")
+        return json.dumps({key: {"030": 1}})
+
+    monkeypatch.setattr(evaluation, "aksw", aksw)
+    with pytest.raises(SystemExit) as exc:
+        run(monkeypatch, "wikidata", "--answers", str(path))
+    assert exc.value.code == 1
+    (folder,) = (project / "results/qald9plus/wikidata/runs").iterdir()
+    assert read(folder / "errors.json")[key] == {
+        "stage": "prediction",
+        "error": "HTTP 429",
+    }
+    assert read(folder / "run.json")["scored"] == 0
+    assert not (folder / "metrics.json").exists()
+
+
+def test_aksw_error_with_success_exit_code(monkeypatch):
+    def execute(command, **kwargs):
+        assert "OPENROUTER_API_KEY" not in kwargs["env"]
+        return subprocess.CompletedProcess(command, 0, "{}", "Error: HTTP Error 429")
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    monkeypatch.setattr(
+        shutil, "which", lambda _: str(Path(sys.executable).with_name("text2sparql"))
+    )
+    monkeypatch.setattr(subprocess, "run", execute)
+    with pytest.raises(RuntimeError, match="HTTP 429"):
+        evaluation.aksw("query", "questions.yml")
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "DELETE WHERE { ?s ?p ?o }",
+        "SELECT * FROM <https://example.org> WHERE { ?s ?p ?o }",
+        "SELECT * WHERE { OPTIONAL { SERVICE <https://example.org> { ?s ?p ?o } } }",
+        "This is not a query.",
+    ],
+)
+def test_unsafe_or_invalid_queries_are_rejected(query):
+    with pytest.raises(ValueError):
+        evaluation.check_query(query)
+
+
+def test_partial_run_scores_valid_empty_prediction(project, monkeypatch):
+    path = project / "benchmarks/qald9plus/dbpedia/test.yml"
+    data = yaml.safe_load(path.read_text())
+    data["questions"].append(dict(data["questions"][0], id=144))
+    path.write_text(yaml.safe_dump(data))
+    key = "qald9plus_dbpedia:144-de"
+    answers = iter(["invalid", PREDICTION])
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    monkeypatch.setattr(cli, "ask_openrouter", lambda *_: next(answers))
+
+    def aksw(*args):
+        if args[0] == "--version":
+            return "text2sparql 2.1.0 (Python 3.12)"
+        if args[0] == "query":
+            return json.dumps({key: {} if "-a" in args else {"030": 1}})
+        assert read(args[3]) == {key: {}}
+        zero = {"set_P": 0.0, "set_recall": 0.0, "set_F": 0.0}
+        return json.dumps({key: zero, "average": zero})
+
+    monkeypatch.setattr(evaluation, "aksw", aksw)
+    with pytest.raises(SystemExit) as exc:
+        run(monkeypatch, "dbpedia")
+    assert exc.value.code == 1
+    (folder,) = (project / "results/qald9plus/dbpedia/runs").iterdir()
+    assert read(folder / "run.json")["scored"] == 1
+    assert read(folder / "run.json")["failed"] == 1
+    assert read(folder / "metrics.json")[key]["set_F"] == 0.0

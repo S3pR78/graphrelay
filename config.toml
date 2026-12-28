@@ -14,3 +14,7 @@ endpoint = "https://query.wikidata.org/sparql"
 [graphs.wikidata.prefixes]
 wd = "http://www.wikidata.org/entity/"
 wdt = "http://www.wikidata.org/prop/direct/"
+
+[benchmarks.qald9plus.test]
+dbpedia = "benchmarks/qald9plus/dbpedia/test.yml"
+wikidata = "benchmarks/qald9plus/wikidata/test.yml"
