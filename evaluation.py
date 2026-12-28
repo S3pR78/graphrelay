@@ -14,7 +14,7 @@ from http.client import HTTPException
 from pathlib import Path
 
 import yaml
-from graphrelay_core import extract_query
+from graphrelay_core import extract_query, validate_query
 from pyparsing import ParseBaseException, ParseResults
 from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
@@ -24,6 +24,8 @@ def check_query(text):
     """Only send read-only queries without external datasets or federation."""
     if not isinstance(text, str) or not text.strip():
         raise ValueError("Expected a non-empty SPARQL query.")
+    validate_query(text)
+    # Keep the existing AST checks for query type, datasets and federation.
     try:
         tree = parseQuery(text)
     except (ParseBaseException, RecursionError, IndexError) as error:

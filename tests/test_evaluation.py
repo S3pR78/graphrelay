@@ -97,6 +97,37 @@ def test_rust_extraction_raises_python_value_error():
         graphrelay_core.extract_query(f"{block}\n{block}")
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "dbpedia-40",
+        "dbpedia-168",
+        "wikidata-40",
+        "wikidata-160",
+        "wikidata-168",
+        "wikidata-110",
+    ],
+)
+def test_rust_rejects_invalid_baseline_queries(case):
+    query = (ROOT / "tests/fixtures/baseline" / f"{case}.rq").read_text()
+    reason = "syntax error" if case.startswith("dbpedia") else "undeclared prefix"
+    message = rf"Invalid SPARQL: {reason} \(error at \d+:\d+\)"
+    with pytest.raises(ValueError, match=message):
+        graphrelay_core.validate_query(query)
+    with pytest.raises(ValueError, match=message):
+        evaluation.check_query(query)
+
+
+def test_declared_service_still_blocked_by_evaluation():
+    query = """
+    PREFIX wikibase: <http://wikiba.se/ontology#>
+    SELECT ?item WHERE { SERVICE wikibase:label { ?item ?p ?o } }
+    """
+    assert graphrelay_core.validate_query(query) is None
+    with pytest.raises(ValueError, match="SERVICE and FROM"):
+        evaluation.check_query(query)
+
+
 def test_preview_extracts_saved_query_offline(project, monkeypatch, capsys):
     path = project / "answers.json"
     raw = f"```sparql\n{PREDICTION}\n```"

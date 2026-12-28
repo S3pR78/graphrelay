@@ -1,0 +1,10 @@
+PREFIX wd: <http://www.wikidata.org/entity/>
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+
+SELECT ?actor ?actorLabel WHERE {
+  ?tvshow wdt:P31 wd:Q15416;      # instance of TV series
+          rdfs:label "The Big Bang Theory"@en.
+  ?tvshow wdt:P161 ?actor.         # cast member
+  ?actor wdt:P106 wd:Q33999.       # occupation actor
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "[AUTO_LANGUAGE],en". }
+}

@@ -31,6 +31,25 @@ fn extract_query(raw: &str) -> Result<&str, &'static str> {
     Ok(query)
 }
 
+/// Parse the full query, resolving prefixed names against its own declarations.
+fn validate_query(query: &str) -> Result<(), String> {
+    spargebra::SparqlParser::new()
+        .parse_query(query)
+        .map(|_| ())
+        .map_err(|error| {
+            let detail = error.to_string();
+            // The parser can list many grammar alternatives at the same position.
+            let Some((location, expected)) = detail.split_once(": expected ") else {
+                return format!("Invalid SPARQL: {detail}");
+            };
+            if expected.contains("Prefix not found") {
+                format!("Invalid SPARQL: undeclared prefix ({location}).")
+            } else {
+                format!("Invalid SPARQL: syntax error ({location}).")
+            }
+        })
+}
+
 #[pyo3::pymodule]
 mod graphrelay_core {
     use pyo3::PyResult;
@@ -42,6 +61,12 @@ mod graphrelay_core {
         env!("CARGO_PKG_VERSION")
     }
 
+    /// Check SPARQL syntax and prefix declarations without executing the query.
+    #[pyo3::pyfunction]
+    fn validate_query(query: &str) -> PyResult<()> {
+        super::validate_query(query).map_err(PyValueError::new_err)
+    }
+
     /// Extract plain SPARQL or a single fenced query. Syntax checks run separately.
     #[pyo3::pyfunction]
     fn extract_query(raw: &str) -> PyResult<&str> {
@@ -51,7 +76,25 @@ mod graphrelay_core {
 
 #[cfg(test)]
 mod tests {
-    use super::extract_query;
+    use super::{extract_query, validate_query};
+
+    #[test]
+    fn validates_declared_prefixes_and_ignores_text_in_literals_and_comments() {
+        let query = r#"PREFIX ex: <https://example.org/>
+            SELECT ?s WHERE { ?s ex:name "missing:name" } # unused:prefix"#;
+        assert_eq!(validate_query(query), Ok(()));
+    }
+
+    #[test]
+    fn reports_undeclared_prefixes_and_syntax_errors() {
+        let error = validate_query("SELECT ?s WHERE { ?s ex:name ?o }").unwrap_err();
+        assert!(error.contains("undeclared prefix"), "{error}");
+        let error = validate_query("SELECT * WHERE { ?s ?p ?o").unwrap_err();
+        assert!(
+            error.contains("syntax error") && error.contains("1:"),
+            "{error}"
+        );
+    }
 
     #[test]
     fn preserves_plain_query_and_inline_backticks() {

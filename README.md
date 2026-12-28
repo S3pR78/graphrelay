@@ -84,8 +84,9 @@ CFLAGS=-std=gnu17 uv tool install --python 3.12 'text2sparql-client==2.1.0'
 text2sparql --version
 ```
 
-Rebuild with the same maturin command after editing Rust. The `env` prefix
-keeps maturin focused on the project environment when Conda is active.
+Rebuild with the same maturin command after editing Rust or its dependencies.
+The `env` prefix keeps maturin focused on the project environment when Conda
+is active.
 
 The fixed [QALD-9-Plus](https://github.com/KGQA/QALD_9_plus) sample uses the
 same ten test IDs and the same German and English wording for
@@ -122,7 +123,8 @@ SELECT questions without SERVICE or FROM.
 
 Rust preserves plain queries and removes a single Markdown code fence labelled
 `sparql` or unlabelled. It rejects multiple blocks or text around a block.
-Python checks the extracted query for valid syntax and the restrictions above
+Rust parses the extracted query with spargebra and reports syntax errors and
+undeclared prefixes. Python checks the query type and blocks SERVICE and FROM
 before execution. In `errors.json`, `extraction` and `validation` distinguish
 these two stages.
 
