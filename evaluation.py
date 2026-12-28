@@ -222,12 +222,17 @@ def evaluate(args, config, root, make_prompt, generate):
             stage = "generation"
             try:
                 begin = time.monotonic()
-                raw = saved[key] if saved else generate(prompts[key])
-                if not saved:
+                if saved:
+                    raw, usage = saved[key], None
+                else:
+                    response = generate(prompts[key])
+                    raw, usage = response.text, response.usage
                     times["generation_seconds"] = round(time.monotonic() - begin, 3)
+                    print(response.token_summary(), flush=True)
                 responses[key] = {
                     "prompt": None if saved else prompts[key],
                     "response": raw,
+                    "usage": usage,
                 }
                 stage = "extraction"
                 query = extract_query(raw)

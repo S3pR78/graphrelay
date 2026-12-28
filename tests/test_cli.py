@@ -1,10 +1,72 @@
+import io
+import json
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+import cli
+
 CLI = Path(__file__).resolve().parents[1] / "cli.py"
+
+
+@pytest.mark.parametrize(
+    "usage, expected",
+    [
+        (
+            {
+                "prompt_tokens": 12,
+                "completion_tokens": 3,
+                "total_tokens": 15,
+                "cost": 1,
+            },
+            {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15},
+        ),
+        (
+            {"prompt_tokens": 12, "completion_tokens": 0},
+            {"prompt_tokens": 12, "completion_tokens": 0, "total_tokens": 12},
+        ),
+        (
+            {"prompt_tokens": -1, "completion_tokens": True, "total_tokens": 15},
+            {"prompt_tokens": None, "completion_tokens": None, "total_tokens": 15},
+        ),
+        (None, None),
+        ({}, None),
+    ],
+)
+def test_openrouter_token_usage(monkeypatch, usage, expected):
+    class Connection:
+        def request(self, *args):
+            pass
+
+        def getresponse(self):
+            data = {"choices": [{"message": {"content": "Hello"}}], "usage": usage}
+            response = io.BytesIO(json.dumps(data).encode())
+            response.status = 200
+            return response
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cli, "HTTPSConnection", lambda *args, **kwargs: Connection())
+    result = cli.ask_openrouter("Hi", "test", "dummy")
+    assert result.text == "Hello"
+    assert result.usage == expected
+
+
+def test_graph_prompt_keeps_tokens_separate_from_query(monkeypatch, capsys):
+    query = "SELECT * WHERE { ?s ?p ?o }"
+    usage = {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15}
+    monkeypatch.setattr(
+        cli, "ask_openrouter", lambda *_: cli.ModelResponse(query, usage)
+    )
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    monkeypatch.setattr(sys, "argv", ["cli.py", "--graph", "dbpedia", "Question"])
+    cli.main()
+    output = capsys.readouterr()
+    assert output.out == query + "\n"
+    assert output.err == "Tokens: input 12 | output 3 | total 15\n"
 
 
 def test_dry_run_echoes_prompt_without_api_key(monkeypatch):

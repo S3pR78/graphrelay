@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from http.client import HTTPException, HTTPResponse, HTTPSConnection
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 
@@ -40,7 +41,41 @@ def rate_limit_message(response: HTTPResponse) -> str:
     return f"{message} No retry time provided."
 
 
-def ask_openrouter(prompt: str, model: str, api_key: str) -> str:
+class ModelResponse(NamedTuple):
+    text: str
+    usage: dict[str, int | None] | None = None
+
+    def token_summary(self) -> str:
+        if self.usage is None:
+            return "Tokens: unavailable"
+        fields = (
+            ("input", "prompt_tokens"),
+            ("output", "completion_tokens"),
+            ("total", "total_tokens"),
+        )
+        counts = []
+        for label, key in fields:
+            value = self.usage[key]
+            counts.append(f"{label} {value if value is not None else '?'}")
+        return "Tokens: " + " | ".join(counts)
+
+
+def token_usage(data: dict) -> dict[str, int | None] | None:
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    counts = {}
+    for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        value = usage.get(field)
+        counts[field] = value if type(value) is int and value >= 0 else None
+    if counts["total_tokens"] is None:
+        prompt, completion = counts["prompt_tokens"], counts["completion_tokens"]
+        if prompt is not None and completion is not None:
+            counts["total_tokens"] = prompt + completion
+    return counts if any(value is not None for value in counts.values()) else None
+
+
+def ask_openrouter(prompt: str, model: str, api_key: str) -> ModelResponse:
     payload = {"model": model, "messages": [{"role": "user", "content": prompt}]}
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -64,7 +99,7 @@ def ask_openrouter(prompt: str, model: str, api_key: str) -> str:
 
     if not isinstance(answer, str) or not answer.strip():
         raise RuntimeError("OpenRouter returned no text.")
-    return answer
+    return ModelResponse(answer, token_usage(data))
 
 
 def graph_prompt(graphs: dict, name: str, question: str) -> tuple[str, str]:
@@ -216,7 +251,9 @@ def main() -> None:
             else "Could not reach OpenRouter. Check your connection and retry."
         )
         parser.exit(1, f"{message}\n")
-    print(answer)
+    if args.graph is not None:
+        print(answer.token_summary(), file=sys.stderr)
+    print(answer.text)
 
 
 if __name__ == "__main__":

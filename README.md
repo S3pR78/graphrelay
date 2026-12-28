@@ -112,7 +112,16 @@ python cli.py evaluate --graph dbpedia --benchmark qald9plus --language de --dry
 ```
 
 Removing `--dry-run` makes ten OpenRouter calls per graph and language.
-Model charges may apply. To reuse saved queries without a key, replace
+Model charges may apply. For each evaluation response, the CLI prints input,
+output and total tokens. The matching entry in `responses.json` stores
+`usage.prompt_tokens`, `usage.completion_tokens` and `usage.total_tokens`,
+even if validation later rejects the query. If OpenRouter omits the total,
+GraphRelay adds the two counts when both are available. Missing counts use
+`null`. The entire `usage` field is `null` for saved answers or unavailable
+usage data. For a single question with `--graph`, the CLI writes token counts
+to stderr and the query to stdout.
+
+To reuse saved queries without a key, replace
 `--dry-run` with `--answers path/to/answers.json`. The file must cover all ten
 IDs for the selected graph and language. Earlier single-question runs can
 still be scored offline as described below.

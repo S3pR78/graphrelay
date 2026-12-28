@@ -13,6 +13,7 @@ import evaluation
 
 ROOT = Path(__file__).resolve().parents[1]
 PREDICTION = 'SELECT ?x WHERE { VALUES ?x { "030" } }'
+USAGE = {"prompt_tokens": 70, "completion_tokens": 20, "total_tokens": 90}
 
 
 @pytest.fixture
@@ -156,13 +157,14 @@ def test_rejected_response_never_reaches_endpoint(project, monkeypatch, raw, sta
 
     monkeypatch.setattr(evaluation, "aksw", aksw)
     monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
-    monkeypatch.setattr(cli, "ask_openrouter", lambda *_: raw)
+    monkeypatch.setattr(cli, "ask_openrouter", lambda *_: cli.ModelResponse(raw, USAGE))
     with pytest.raises(SystemExit) as exc:
         run(monkeypatch, "dbpedia")
     assert exc.value.code == 1
     (folder,) = (project / "results/qald9plus/dbpedia/runs").iterdir()
     key = "qald9plus_dbpedia:143-de"
     assert read(folder / "responses.json")[key]["response"] == raw
+    assert read(folder / "responses.json")[key]["usage"] == USAGE
     assert read(folder / "answers.json") == []
     assert read(folder / "errors.json")[key]["stage"] == stage
     assert read(folder / "run.json")["scored"] == 0
@@ -188,7 +190,7 @@ def test_generate_and_score(project, monkeypatch, capsys):
     def generate(prompt, model, api_key):
         assert api_key == "test-key"
         assert "Vorwahl von Berlin" in prompt and "areaCode" not in prompt
-        return raw
+        return cli.ModelResponse(raw, USAGE)
 
     def aksw(*args):
         if args[0] == "--version":
@@ -210,11 +212,14 @@ def test_generate_and_score(project, monkeypatch, capsys):
     monkeypatch.setattr(evaluation, "aksw", aksw)
     run(monkeypatch, "dbpedia")
     assert calls == ["https://dbpedia.org/sparql"] * 2
-    assert "F1: 1.000" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "F1: 1.000" in output
+    assert "Tokens: input 70 | output 20 | total 90" in output
     (folder,) = (project / "results/qald9plus/dbpedia/runs").iterdir()
     assert read(folder / "run.json")["scored"] == 1
     assert read(folder / "responses.json")[key]["response"] == raw
     assert read(folder / "answers.json") == [{"qname": key, "query": PREDICTION + "\n"}]
+    assert read(folder / "responses.json")[key]["usage"] == USAGE
     assert read(folder / "metrics.json")[key]["set_F"] == 1.0
     assert read(folder / "errors.json") == {}
     assert all("test-key" not in file.read_text() for file in folder.iterdir())
@@ -244,6 +249,7 @@ def test_replay_separates_endpoint_errors_from_empty_results(project, monkeypatc
         "error": "HTTP 429",
     }
     assert read(folder / "run.json")["scored"] == 0
+    assert read(folder / "responses.json")[key]["usage"] is None
     assert not (folder / "metrics.json").exists()
 
 
@@ -281,7 +287,7 @@ def test_partial_run_scores_valid_empty_prediction(project, monkeypatch):
     data["questions"].append(dict(data["questions"][0], id=144))
     path.write_text(yaml.safe_dump(data))
     key = "qald9plus_dbpedia:144-de"
-    answers = iter(["invalid", PREDICTION])
+    answers = iter([cli.ModelResponse("invalid", USAGE), cli.ModelResponse(PREDICTION)])
     monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
     monkeypatch.setattr(cli, "ask_openrouter", lambda *_: next(answers))
 
@@ -302,3 +308,6 @@ def test_partial_run_scores_valid_empty_prediction(project, monkeypatch):
     assert read(folder / "run.json")["scored"] == 1
     assert read(folder / "run.json")["failed"] == 1
     assert read(folder / "metrics.json")[key]["set_F"] == 0.0
+    responses = read(folder / "responses.json")
+    assert responses["qald9plus_dbpedia:143-de"]["usage"] == USAGE
+    assert responses[key]["usage"] is None
