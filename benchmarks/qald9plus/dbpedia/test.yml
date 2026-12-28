@@ -26,22 +26,22 @@ questions:
           res:Berlin dbo:areaCode ?string
         }
 
-  - id: 99
+  - id: 32
     question:
-      en: What is the time zone of Salt Lake City?
-      de: In welcher Zeitzone liegt Salt Lake City?
+      en: What is Angela Merkel’s birth name?
+      de: Wie ist Angela Merkels Geburtsname?
     features:
       - SELECT
       - DISTINCT
     classes: []
     properties:
-      - ":timeZone"
+      - "http://dbpedia.org/property/birthName"
     query:
       sparql: |
         PREFIX res: <http://dbpedia.org/resource/>
         PREFIX dbp: <http://dbpedia.org/property/>
-        SELECT DISTINCT ?uri WHERE {
-          res:Salt_Lake_City <http://dbpedia.org/ontology/timeZone> ?uri
+        SELECT DISTINCT ?string WHERE {
+          res:Angela_Merkel dbp:birthName ?string
         }
 
   - id: 135
@@ -61,23 +61,21 @@ questions:
             <http://dbpedia.org/ontology/deathDate> ?date
         }
 
-  - id: 45
+  - id: 171
     question:
-      en: Where did Abraham Lincoln die?
-      de: Wo starb Abraham Lincoln?
+      en: When did the Boston Tea Party take place?
+      de: Wann war die Boston Tea Party?
     features:
       - SELECT
       - DISTINCT
     classes: []
     properties:
-      - ":deathPlace"
+      - "http://dbpedia.org/property/date"
     query:
       sparql: |
-        PREFIX dbo: <http://dbpedia.org/ontology/>
-        PREFIX res: <http://dbpedia.org/resource/>
-        PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-        SELECT DISTINCT ?uri WHERE {
-          res:Abraham_Lincoln dbo:deathPlace ?uri
+        SELECT DISTINCT ?d WHERE {
+          <http://dbpedia.org/resource/Boston_Tea_Party>
+            <http://dbpedia.org/property/date> ?d
         }
 
   - id: 40
@@ -98,21 +96,21 @@ questions:
           res:Queen_Victoria dbo:parent ?uri
         }
 
-  - id: 119
+  - id: 160
     question:
-      en: Which instruments does Cat Stevens play?
-      de: Welche Instrumente spielt Cat Stevens?
+      en: Who wrote Harry Potter?
+      de: Wer hat Harry Potter geschrieben?
     features:
       - SELECT
       - DISTINCT
     classes: []
     properties:
-      - ":instrument"
+      - "http://dbpedia.org/property/author"
     query:
       sparql: |
         SELECT DISTINCT ?uri WHERE {
-          <http://dbpedia.org/resource/Cat_Stevens>
-            <http://dbpedia.org/ontology/instrument> ?uri
+          <http://dbpedia.org/resource/Harry_Potter>
+            <http://dbpedia.org/property/author> ?uri
         }
 
   - id: 168

@@ -94,6 +94,11 @@ same ten test IDs and the same German and English wording for
 reference queries. The sample includes single facts, lists and multi-hop
 questions. Each file links to its source revision.
 
+On 2026-12-28, the reference queries for IDs 45 and 119 returned no rows
+on DBpedia, and ID 99 returned no rows on Wikidata. We replaced 99, 45
+and 119 with 32, 171 and 160, respectively. All ten questions returned
+at least one result on each endpoint that day. Live results can change.
+
 Preview the prompts offline. Choose `dbpedia` or `wikidata` and `de` or `en`.
 The default split is `test`. Paths in `[benchmarks.qald9plus.test]` are
 relative to `config.toml`.

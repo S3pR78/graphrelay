@@ -68,7 +68,7 @@ def read(path):
 def test_shared_benchmark_preview_is_offline(
     full_project, monkeypatch, capsys, language
 ):
-    ids = [143, 99, 135, 45, 40, 119, 168, 110, 120, 56]
+    ids = [143, 32, 135, 171, 40, 160, 168, 110, 120, 56]
     previews = {}
     for graph in ("dbpedia", "wikidata"):
         run(monkeypatch, graph, "--dry-run", language=language)

@@ -25,21 +25,20 @@ questions:
             <http://www.wikidata.org/prop/direct/P473> ?string .
         }
 
-  - id: 99
+  - id: 32
     question:
-      en: What is the time zone of Salt Lake City?
-      de: In welcher Zeitzone liegt Salt Lake City?
+      en: What is Angela Merkel’s birth name?
+      de: Wie ist Angela Merkels Geburtsname?
     features:
       - SELECT
-      - DISTINCT
     classes: []
     properties:
-      - ":P421"
+      - ":P1477"
     query:
       sparql: |
-        SELECT DISTINCT ?o1 WHERE {
-          <http://www.wikidata.org/entity/Q23337>
-            <http://www.wikidata.org/prop/direct/P421> ?o1 .
+        SELECT ?o1 WHERE {
+          <http://www.wikidata.org/entity/Q567>
+            <http://www.wikidata.org/prop/direct/P1477> ?o1 .
         }
 
   - id: 135
@@ -58,22 +57,21 @@ questions:
             <http://www.wikidata.org/prop/direct/P570> ?o1 .
         }
 
-  - id: 45
+  - id: 171
     question:
-      en: Where did Abraham Lincoln die?
-      de: Wo starb Abraham Lincoln?
+      en: When did the Boston Tea Party take place?
+      de: Wann war die Boston Tea Party?
     features:
       - SELECT
       - DISTINCT
     classes: []
     properties:
-      - ":P20"
+      - ":P585"
     query:
       sparql: |
-        PREFIX wdt: <http://www.wikidata.org/prop/direct/>
-        PREFIX wd: <http://www.wikidata.org/entity/>
         SELECT DISTINCT ?uri WHERE {
-          wd:Q91 wdt:P20 ?uri .
+          <http://www.wikidata.org/entity/Q19024>
+            <http://www.wikidata.org/prop/direct/P585> ?uri
         }
 
   - id: 40
@@ -96,21 +94,21 @@ questions:
           VALUES ?childof { wdt:P22 wdt:P25 }
         }
 
-  - id: 119
+  - id: 160
     question:
-      en: Which instruments does Cat Stevens play?
-      de: Welche Instrumente spielt Cat Stevens?
+      en: Who wrote Harry Potter?
+      de: Wer hat Harry Potter geschrieben?
     features:
       - SELECT
       - DISTINCT
     classes: []
     properties:
-      - ":P1303"
+      - ":P50"
     query:
       sparql: |
         SELECT DISTINCT ?uri WHERE {
-          <http://www.wikidata.org/entity/Q154216>
-            <http://www.wikidata.org/prop/direct/P1303> ?uri .
+          <http://www.wikidata.org/entity/Q8337>
+            <http://www.wikidata.org/prop/direct/P50> ?uri
         }
 
   - id: 168
