@@ -109,3 +109,21 @@ using the original language.
 ```bash
 text2sparql evaluate graphrelay reference.json predicted.json -l "['de']"
 ```
+
+## Build the Rust extension (optional)
+
+The CLI and evaluation still work without Rust. To develop the extension,
+install [Rust and Cargo](https://rustup.rs/) and run these commands from
+the repository root. The `env` prefix keeps maturin focused on the project
+environment even when Conda is active.
+
+```bash
+test -d .venv || uv venv --python 3.13
+source .venv/bin/activate
+uv pip install --group rust
+env -u CONDA_PREFIX maturin develop --uv --locked --manifest-path rust/Cargo.toml
+python -c "import graphrelay_core; print(graphrelay_core.version())"
+```
+
+The last command prints the library version from `rust/Cargo.toml` (currently
+`0.1.0`). Run the maturin command again after changing the Rust source.
