@@ -48,6 +48,32 @@ No local RDF store is required.
   model, client version, command, date, and runtime. Re-score saved results
   without contacting the model or endpoint again.
 
+### Python and Rust architecture (planned)
+
+Python will manage the CLI, configuration, OpenRouter calls, and evaluation
+with the AKSW client. It will also coordinate future agents and expose the
+pipeline through MCP. Rust will initially handle one task in evaluation:
+extracting SPARQL from a model response. Plain CLI prompts will keep returning
+the original response.
+
+Before expanding QALD-9-Plus to ten shared questions, take these steps:
+
+1. **46b – Set up the tools.** Use Cargo to manage the Rust library, PyO3
+   to expose its functions to Python, and maturin to build the extension.
+2. **46c – Extract one query.** Preserve plain SPARQL. Strip a single enclosing
+   Markdown code fence with a `sparql` label or no label. Preserve the query
+   text exactly. Reject ambiguous responses such as multiple code blocks
+   or surrounding explanations. Never guess or repair a query.
+3. **46d – Integrate and test.** Call Rust from Python in place of
+   `extract_query(raw)`. Keep raw responses in `responses.json` and accepted
+   queries in `answers.json`. Keep the existing Python syntax and safety
+   checks before execution. Test extraction in Rust and the Python interface
+   with pytest, both offline and in CI.
+4. **46e – Verify the baseline.** Replay saved raw GPT-4.1 Mini and Flint
+   responses for DBpedia and Wikidata through both extractors. Compare
+   query text and errors, then verify precision, recall, and F1 against
+   the same saved results. Investigate differences before expanding the set.
+
 ### Multiple knowledge graphs (planned)
 
 Keep `provider` and `model` at the top of `config.toml`. Add graph settings
@@ -106,8 +132,9 @@ baseline using the same held-out questions and endpoints for each graph.
 
 ### Validation and repair
 
-- **v0.3.0 – Validator.** Check generated SPARQL before execution and
-  report syntax errors and undefined prefixes.
+- **v0.3.0 – Validator.** Extend the Rust library to report SPARQL syntax
+  errors and undefined prefixes. Move the existing query safety checks to
+  Rust once tests confirm equivalent protection before execution.
 - **v0.4.0 – Repair agent.** Use validation and execution errors to
   revise a query. Validate each revision, limit retries, and report
   unresolved failures.
