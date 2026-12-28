@@ -99,6 +99,9 @@ on DBpedia, and ID 99 returned no rows on Wikidata. We replaced 99, 45
 and 119 with 32, 171 and 160, respectively. All ten questions returned
 at least one result on each endpoint that day. Live results can change.
 
+See the [GPT-4.1 Mini baseline](BASELINE.md) for per-question results,
+hit rates across all ten questions, and the commands used for both graphs.
+
 Preview the prompts offline. Choose `dbpedia` or `wikidata` and `de` or `en`.
 The default split is `test`. Paths in `[benchmarks.qald9plus.test]` are
 relative to `config.toml`.
