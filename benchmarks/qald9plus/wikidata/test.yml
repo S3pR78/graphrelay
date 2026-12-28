@@ -24,3 +24,165 @@ questions:
           <http://www.wikidata.org/entity/Q64>
             <http://www.wikidata.org/prop/direct/P473> ?string .
         }
+
+  - id: 99
+    question:
+      en: What is the time zone of Salt Lake City?
+      de: In welcher Zeitzone liegt Salt Lake City?
+    features:
+      - SELECT
+      - DISTINCT
+    classes: []
+    properties:
+      - ":P421"
+    query:
+      sparql: |
+        SELECT DISTINCT ?o1 WHERE {
+          <http://www.wikidata.org/entity/Q23337>
+            <http://www.wikidata.org/prop/direct/P421> ?o1 .
+        }
+
+  - id: 135
+    question:
+      en: When did Michael Jackson die?
+      de: Wann ist Michael Jackson gestorben?
+    features:
+      - SELECT
+    classes: []
+    properties:
+      - ":P570"
+    query:
+      sparql: |
+        SELECT ?o1 WHERE {
+          <http://www.wikidata.org/entity/Q2831>
+            <http://www.wikidata.org/prop/direct/P570> ?o1 .
+        }
+
+  - id: 45
+    question:
+      en: Where did Abraham Lincoln die?
+      de: Wo starb Abraham Lincoln?
+    features:
+      - SELECT
+      - DISTINCT
+    classes: []
+    properties:
+      - ":P20"
+    query:
+      sparql: |
+        PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+        PREFIX wd: <http://www.wikidata.org/entity/>
+        SELECT DISTINCT ?uri WHERE {
+          wd:Q91 wdt:P20 ?uri .
+        }
+
+  - id: 40
+    question:
+      en: Who were the parents of Queen Victoria?
+      de: Wer waren die Eltern von Queen Victoria?
+    features:
+      - SELECT
+      - VALUES
+    classes: []
+    properties:
+      - ":P22"
+      - ":P25"
+    query:
+      sparql: |
+        PREFIX wd: <http://www.wikidata.org/entity/>
+        PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+        SELECT ?uri WHERE {
+          wd:Q9439 ?childof ?uri .
+          VALUES ?childof { wdt:P22 wdt:P25 }
+        }
+
+  - id: 119
+    question:
+      en: Which instruments does Cat Stevens play?
+      de: Welche Instrumente spielt Cat Stevens?
+    features:
+      - SELECT
+      - DISTINCT
+    classes: []
+    properties:
+      - ":P1303"
+    query:
+      sparql: |
+        SELECT DISTINCT ?uri WHERE {
+          <http://www.wikidata.org/entity/Q154216>
+            <http://www.wikidata.org/prop/direct/P1303> ?uri .
+        }
+
+  - id: 168
+    question:
+      en: Which actors play in Big Bang Theory?
+      de: Welche Schauspieler spielen in Big Bang Theory mit?
+    features:
+      - SELECT
+      - DISTINCT
+    classes: []
+    properties:
+      - ":P161"
+    query:
+      sparql: |
+        SELECT DISTINCT ?uri WHERE {
+          <http://www.wikidata.org/entity/Q8539>
+            <http://www.wikidata.org/prop/direct/P161> ?uri
+        }
+
+  - id: 110
+    question:
+      en: Which movies did Kurosawa direct?
+      de: Bei welchen Filmen hat Kurosawa Regie geführt?
+    features:
+      - SELECT
+      - DISTINCT
+    classes: []
+    properties:
+      - ":P57"
+    query:
+      sparql: |
+        PREFIX wd: <http://www.wikidata.org/entity/>
+        PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+        SELECT DISTINCT * WHERE {
+          ?uri wdt:P57 wd:Q8006 .
+        }
+
+  - id: 120
+    question:
+      en: Who is the daughter of Bill Clinton married to?
+      de: Mit wem ist die Tochter von Bill Clinton verheiratet?
+    features:
+      - SELECT
+    classes: []
+    properties:
+      - ":P40"
+      - ":P26"
+    query:
+      sparql: |
+        PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+        PREFIX wd: <http://www.wikidata.org/entity/>
+        SELECT ?uri {
+          wd:Q1124 wdt:P40 ?child .
+          ?child wdt:P26 ?uri
+        }
+
+  - id: 56
+    question:
+      en: How many seats does the home stadium of FC Porto have?
+      de: Wie viele Sitzplätze hat das Heimstadion vom FC Porto?
+    features:
+      - SELECT
+      - DISTINCT
+      - PROPERTY_PATH
+    classes: []
+    properties:
+      - ":P115"
+      - ":P1083"
+    query:
+      sparql: |
+        SELECT DISTINCT ?num WHERE {
+          <http://www.wikidata.org/entity/Q128446>
+            <http://www.wikidata.org/prop/direct/P115>/
+            <http://www.wikidata.org/prop/direct/P1083> ?num
+        }

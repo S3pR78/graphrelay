@@ -16,7 +16,7 @@ PREDICTION = 'SELECT ?x WHERE { VALUES ?x { "030" } }'
 
 
 @pytest.fixture
-def project(tmp_path, monkeypatch):
+def full_project(tmp_path, monkeypatch):
     shutil.copy(ROOT / "config.toml", tmp_path)
     shutil.copytree(ROOT / "benchmarks", tmp_path / "benchmarks")
     monkeypatch.setattr(cli, "__file__", str(tmp_path / "cli.py"))
@@ -30,7 +30,18 @@ def project(tmp_path, monkeypatch):
     return tmp_path
 
 
-def run(monkeypatch, graph, *options):
+@pytest.fixture
+def project(full_project):
+    """Keep the one-question scenarios independent of the full benchmark size."""
+    for graph in ("dbpedia", "wikidata"):
+        path = full_project / "benchmarks/qald9plus" / graph / "test.yml"
+        data = yaml.safe_load(path.read_text())
+        data["questions"] = [q for q in data["questions"] if q["id"] == 143]
+        path.write_text(yaml.safe_dump(data))
+    return full_project
+
+
+def run(monkeypatch, graph, *options, language="de"):
     monkeypatch.setattr(
         sys,
         "argv",
@@ -42,7 +53,7 @@ def run(monkeypatch, graph, *options):
             "--benchmark",
             "qald9plus",
             "--language",
-            "de",
+            language,
             *options,
         ],
     )
@@ -53,13 +64,24 @@ def read(path):
     return json.loads(path.read_text())
 
 
-@pytest.mark.parametrize("graph", ["dbpedia", "wikidata"])
-def test_preview_is_offline(project, monkeypatch, capsys, graph):
-    run(monkeypatch, graph, "--dry-run")
-    output = capsys.readouterr().out
-    assert "Wie ist die Vorwahl von Berlin?" in output
-    assert "SELECT DISTINCT" not in output
-    assert not (project / "results").exists()
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_shared_benchmark_preview_is_offline(
+    full_project, monkeypatch, capsys, language
+):
+    ids = [143, 99, 135, 45, 40, 119, 168, 110, 120, 56]
+    previews = {}
+    for graph in ("dbpedia", "wikidata"):
+        run(monkeypatch, graph, "--dry-run", language=language)
+        output = capsys.readouterr().out
+        lines = output.splitlines()
+        assert [line for line in lines if line.startswith("qald9plus_")] == [
+            f"qald9plus_{graph}:{qid}-{language}" for qid in ids
+        ]
+        previews[graph] = [line for line in lines if line.startswith("Question: ")]
+        assert len(previews[graph]) == len(set(previews[graph])) == 10
+        assert "SELECT" not in output
+    assert previews["dbpedia"] == previews["wikidata"]
+    assert not (full_project / "results").exists()
 
 
 @pytest.mark.parametrize("label", ["sparql", "SPARQL", ""])

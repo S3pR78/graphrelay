@@ -87,20 +87,30 @@ text2sparql --version
 Rebuild with the same maturin command after editing Rust. The `env` prefix
 keeps maturin focused on the project environment when Conda is active.
 
-Preview the questions and prompts offline. The included QALD-9-Plus sample
-contains one question per graph. Choose `dbpedia` or `wikidata`, and `de` or
-`en`. The default split is `test`. Paths in `[benchmarks.qald9plus.test]`
-are relative to `config.toml`.
+The fixed [QALD-9-Plus](https://github.com/KGQA/QALD_9_plus) sample uses the
+same ten test IDs and the same German and English wording for
+[DBpedia](benchmarks/qald9plus/dbpedia/test.yml) and
+[Wikidata](benchmarks/qald9plus/wikidata/test.yml). Each graph has its own
+reference queries. The sample includes single facts, lists and multi-hop
+questions. Each file links to its source revision.
+
+Preview the prompts offline. Choose `dbpedia` or `wikidata` and `de` or `en`.
+The default split is `test`. Paths in `[benchmarks.qald9plus.test]` are
+relative to `config.toml`.
 
 ```bash
 python cli.py evaluate --graph dbpedia --benchmark qald9plus --language de --dry-run
 ```
 
-Remove `--dry-run` to call OpenRouter once per question using the key above.
+Removing `--dry-run` makes ten OpenRouter calls per graph and language.
 Model charges may apply. To reuse saved queries without a key, replace
-`--dry-run` with `--answers path/to/answers.json`. Both modes run the reference
-and predicted queries against the same live endpoint. No local RDF store is
-needed. This baseline supports unranked SELECT questions without SERVICE or FROM.
+`--dry-run` with `--answers path/to/answers.json`. The file must cover all ten
+IDs for the selected graph and language. Earlier single-question runs can
+still be scored offline as described below.
+
+Both modes run the reference and predicted queries against the same live
+endpoint. No local RDF store is needed. This baseline supports unranked
+SELECT questions without SERVICE or FROM.
 
 Rust preserves plain queries and removes a single Markdown code fence labelled
 `sparql` or unlabelled. It rejects multiple blocks or text around a block.
