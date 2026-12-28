@@ -14,17 +14,10 @@ from http.client import HTTPException
 from pathlib import Path
 
 import yaml
+from graphrelay_core import extract_query
 from pyparsing import ParseBaseException, ParseResults
 from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
-
-
-def extract_query(raw):
-    """Remove only a single enclosing Markdown fence. Never repair SPARQL."""
-    match = re.fullmatch(
-        r"\s*```(?:sparql)?[ \t]*\r?\n(.*?)^```\s*", raw, re.I | re.S | re.M
-    )
-    return match[1] if match and "```" not in match[1] else raw
 
 
 def check_query(text):
@@ -180,9 +173,10 @@ def evaluate(args, config, root, make_prompt, generate):
     print(f"Source: {source}")
     if args.dry_run:
         for key, prompt in prompts.items():
+            preview = extract_query(saved[key]) if saved else prompt
             if saved:
-                check_query(extract_query(saved[key]))
-            print(f"{key}\n{saved[key] if saved else prompt}")
+                check_query(preview)
+            print(f"{key}\n{preview}")
         return
 
     client = aksw("--version").strip()
@@ -233,8 +227,9 @@ def evaluate(args, config, root, make_prompt, generate):
                     "prompt": None if saved else prompts[key],
                     "response": raw,
                 }
-                stage = "validation"
+                stage = "extraction"
                 query = extract_query(raw)
+                stage = "validation"
                 check_query(query)
                 row = {"qname": key, "query": query}
                 answers.append(row)

@@ -194,8 +194,17 @@ def main() -> None:
             print(prompt)
             return
         answer = ask_openrouter(prompt, config["model"], read_api_key(parser))
-    except ModuleNotFoundError as error:
-        parser.error(f"Missing {error.name}. Run 'uv pip install --group evaluation'.")
+    except ImportError as error:
+        if error.name == "graphrelay_core":
+            parser.error(
+                "Build or update graphrelay_core for evaluation. "
+                "See 'Evaluate SPARQL' in the README."
+            )
+        if isinstance(error, ModuleNotFoundError):
+            parser.error(
+                f"Missing {error.name}. Run 'uv pip install --group evaluation'."
+            )
+        raise
     except ValueError as error:
         parser.error(str(error))
     except RuntimeError as error:

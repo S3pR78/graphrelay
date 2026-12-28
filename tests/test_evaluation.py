@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import graphrelay_core
 import pytest
 import yaml
 
@@ -61,6 +62,59 @@ def test_preview_is_offline(project, monkeypatch, capsys, graph):
     assert not (project / "results").exists()
 
 
+@pytest.mark.parametrize("label", ["sparql", "SPARQL", ""])
+def test_rust_extraction_preserves_query_text(label):
+    query = '  SELECT ?x WHERE { VALUES ?x { "Köln" } }\r\n'
+    assert graphrelay_core.extract_query(query) == query
+    assert graphrelay_core.extract_query(f"```{label}\r\n{query}```") == query
+
+
+def test_rust_extraction_raises_python_value_error():
+    block = f"```sparql\n{PREDICTION}\n```"
+    with pytest.raises(ValueError, match="one code block"):
+        graphrelay_core.extract_query(f"{block}\n{block}")
+
+
+def test_preview_extracts_saved_query_offline(project, monkeypatch, capsys):
+    path = project / "answers.json"
+    raw = f"```sparql\n{PREDICTION}\n```"
+    path.write_text(json.dumps([{"qname": "qald9plus_dbpedia:143-de", "query": raw}]))
+    run(monkeypatch, "dbpedia", "--answers", str(path), "--dry-run")
+    output = capsys.readouterr().out
+    assert PREDICTION in output and "```" not in output
+    assert not (project / "results").exists()
+
+
+@pytest.mark.parametrize(
+    "raw, stage",
+    [
+        (f"Here is the query:\n```sparql\n{PREDICTION}\n```", "extraction"),
+        (
+            "```sparql\nSELECT * FROM <https://example.org> WHERE { ?s ?p ?o }\n```",
+            "validation",
+        ),
+        ("```sparql\ninvalid\n```", "validation"),
+    ],
+)
+def test_rejected_response_never_reaches_endpoint(project, monkeypatch, raw, stage):
+    def aksw(*args):
+        assert args == ("--version",)
+        return "text2sparql 2.1.0 (Python 3.12)"
+
+    monkeypatch.setattr(evaluation, "aksw", aksw)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    monkeypatch.setattr(cli, "ask_openrouter", lambda *_: raw)
+    with pytest.raises(SystemExit) as exc:
+        run(monkeypatch, "dbpedia")
+    assert exc.value.code == 1
+    (folder,) = (project / "results/qald9plus/dbpedia/runs").iterdir()
+    key = "qald9plus_dbpedia:143-de"
+    assert read(folder / "responses.json")[key]["response"] == raw
+    assert read(folder / "answers.json") == []
+    assert read(folder / "errors.json")[key]["stage"] == stage
+    assert read(folder / "run.json")["scored"] == 0
+
+
 def test_checks_all_questions_before_generation(project, monkeypatch, capsys):
     path = project / "benchmarks/qald9plus/dbpedia/test.yml"
     data = yaml.safe_load(path.read_text())
@@ -76,11 +130,12 @@ def test_checks_all_questions_before_generation(project, monkeypatch, capsys):
 def test_generate_and_score(project, monkeypatch, capsys):
     key = "qald9plus_dbpedia:143-de"
     calls = []
+    raw = f"```sparql\n{PREDICTION}\n  ```"
 
     def generate(prompt, model, api_key):
         assert api_key == "test-key"
         assert "Vorwahl von Berlin" in prompt and "areaCode" not in prompt
-        return f"```sparql\n{PREDICTION}\n```"
+        return raw
 
     def aksw(*args):
         if args[0] == "--version":
@@ -105,6 +160,8 @@ def test_generate_and_score(project, monkeypatch, capsys):
     assert "F1: 1.000" in capsys.readouterr().out
     (folder,) = (project / "results/qald9plus/dbpedia/runs").iterdir()
     assert read(folder / "run.json")["scored"] == 1
+    assert read(folder / "responses.json")[key]["response"] == raw
+    assert read(folder / "answers.json") == [{"qname": key, "query": PREDICTION + "\n"}]
     assert read(folder / "metrics.json")[key]["set_F"] == 1.0
     assert read(folder / "errors.json") == {}
     assert all("test-key" not in file.read_text() for file in folder.iterdir())

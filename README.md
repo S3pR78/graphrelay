@@ -69,17 +69,23 @@ If you see HTTP 429, wait for the suggested retry interval, if provided.
 
 ## Evaluate SPARQL
 
-From the repository root, use [uv](https://docs.astral.sh/uv/) to install
-the evaluation dependencies. The AKSW client runs in its own Python 3.12
-environment. Building it on Linux may require a C compiler.
+Evaluation uses a Rust extension to extract SPARQL from generated or saved
+answers. Plain prompts still work with Python alone. Install [Rust and Cargo](https://rustup.rs/)
+and [uv](https://docs.astral.sh/uv/), then run these commands from the
+repository root. The AKSW client runs in a separate Python 3.12 environment
+and may require a C compiler on Linux.
 
 ```bash
 test -d .venv || uv venv --python 3.13
 source .venv/bin/activate
-uv pip install --group evaluation
+uv pip install --group evaluation --group rust
+env -u CONDA_PREFIX maturin develop --uv --locked --manifest-path rust/Cargo.toml
 CFLAGS=-std=gnu17 uv tool install --python 3.12 'text2sparql-client==2.1.0'
 text2sparql --version
 ```
+
+Rebuild with the same maturin command after editing Rust. The `env` prefix
+keeps maturin focused on the project environment when Conda is active.
 
 Preview the questions and prompts offline. The included QALD-9-Plus sample
 contains one question per graph. Choose `dbpedia` or `wikidata`, and `de` or
@@ -96,9 +102,16 @@ Model charges may apply. To reuse saved queries without a key, replace
 and predicted queries against the same live endpoint. No local RDF store is
 needed. This baseline supports unranked SELECT questions without SERVICE or FROM.
 
+Rust preserves plain queries and removes a single Markdown code fence labelled
+`sparql` or unlabelled. It rejects multiple blocks or text around a block.
+Python checks the extracted query for valid syntax and the restrictions above
+before execution. In `errors.json`, `extraction` and `validation` distinguish
+these two stages.
+
 Each run creates a new local directory under
 `results/<benchmark>/<graph>/runs/`. It contains the settings and timings
-(`run.json`), raw responses, queries (`answers.json`), reference and predicted
+(`run.json`), raw responses (`responses.json`), accepted queries
+(`answers.json`), reference and predicted
 results, errors, and per-question and average precision, recall and F1
 (`metrics.json`). Only successful pairs count. Incomplete runs exit with
 an error. If no pair succeeded, there is no metrics file.
@@ -110,20 +123,15 @@ using the original language.
 text2sparql evaluate graphrelay reference.json predicted.json -l "['de']"
 ```
 
-## Build the Rust extension (optional)
+## Run offline checks
 
-The CLI and evaluation still work without Rust. To develop the extension,
-install [Rust and Cargo](https://rustup.rs/) and run these commands from
-the repository root. The `env` prefix keeps maturin focused on the project
-environment even when Conda is active.
+With the extension built and the project environment active, run these checks
+without an API key or a live SPARQL service.
 
 ```bash
-test -d .venv || uv venv --python 3.13
-source .venv/bin/activate
-uv pip install --group rust
-env -u CONDA_PREFIX maturin develop --uv --locked --manifest-path rust/Cargo.toml
-python -c "import graphrelay_core; print(graphrelay_core.version())"
+uv pip install --group dev
+cargo fmt --manifest-path rust/Cargo.toml --check
+cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path rust/Cargo.toml
+python -m pytest -q
 ```
-
-The last command prints the library version from `rust/Cargo.toml` (currently
-`0.1.0`). Run the maturin command again after changing the Rust source.

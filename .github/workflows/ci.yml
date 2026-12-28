@@ -23,13 +23,28 @@ jobs:
 
       - name: Install development tools
         # Keep Ruff in sync with .pre-commit-config.yaml.
-        run: uv pip install --group dev --group evaluation ruff==0.17.8
+        run: uv pip install --group dev --group evaluation --group rust ruff==0.17.8
 
       - name: Lint with Ruff
         run: ruff check .
 
       - name: Check formatting with Ruff
         run: ruff format --check .
+
+      - name: Set up Rust checks
+        run: rustup component add rustfmt clippy
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path rust/Cargo.toml --check
+
+      - name: Lint Rust with Clippy
+        run: cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run Rust tests
+        run: cargo test --locked --manifest-path rust/Cargo.toml
+
+      - name: Build and install the Python extension
+        run: maturin develop --uv --locked --manifest-path rust/Cargo.toml
 
       - name: Run offline tests
         run: python -m pytest -q
