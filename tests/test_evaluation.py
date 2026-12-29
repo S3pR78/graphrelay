@@ -221,6 +221,9 @@ def test_generate_and_score(project, monkeypatch, capsys):
     assert read(folder / "answers.json") == [{"qname": key, "query": PREDICTION + "\n"}]
     assert read(folder / "responses.json")[key]["usage"] == USAGE
     assert read(folder / "metrics.json")[key]["set_F"] == 1.0
+    report = (folder / "report.md").read_text()
+    assert "1/1 exact matches (100.0%)" in report
+    assert "70 / 20 / 90" in report
     assert read(folder / "errors.json") == {}
     assert all("test-key" not in file.read_text() for file in folder.iterdir())
 
@@ -311,3 +314,9 @@ def test_partial_run_scores_valid_empty_prediction(project, monkeypatch):
     responses = read(folder / "responses.json")
     assert responses["qald9plus_dbpedia:143-de"]["usage"] == USAGE
     assert responses[key]["usage"] is None
+    report = (folder / "report.md").read_text()
+    assert "0/2 exact matches" in report
+    assert "Scored: 1/2" in report
+    assert "Empty prediction | 0.000" in report
+    assert "validation" in report
+    assert "n/a / n/a / n/a" in report

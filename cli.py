@@ -152,6 +152,12 @@ def read_api_key(parser) -> str:
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["report"] and len(sys.argv) > 2:
+        import report
+
+        report.main(sys.argv[2:])
+        return
+
     evaluating = sys.argv[1:2] == ["evaluate"]
     if evaluating:
         parser = argparse.ArgumentParser(

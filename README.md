@@ -152,6 +152,27 @@ using the original language.
 text2sparql evaluate graphrelay reference.json predicted.json -l "['de']"
 ```
 
+## Evaluation reports
+
+Each evaluation writes `report.md` in its run directory, including partial
+runs. To rebuild a report from saved results or summarize several runs
+together, pass their directories to the offline command. It uses Python's
+standard library and prints Markdown to stdout.
+
+```bash
+python3 cli.py report path/to/dbpedia-run path/to/wikidata-run > baseline-report.md
+```
+
+For the [GPT-4.1 Mini baseline](BASELINE.md), pass the merged DBpedia retry
+directory inside the original run and the original Wikidata directory.
+The report reads the parent run's timing and token data and adds the retry
+duration once. Supply one snapshot per run.
+
+Exact matches require equal nonempty sets. All questions count toward the
+hit rate. Precision, recall and F1 use the saved AKSW scores for executed
+pairs. Missing token counts appear as `n/a`, including totals with incomplete
+coverage. Each row shows the question ID, outcome, F1 and token counts.
+
 ## Run offline checks
 
 With the extension built and the project environment active, run these checks
