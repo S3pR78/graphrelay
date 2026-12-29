@@ -152,10 +152,10 @@ def read_api_key(parser) -> str:
 
 
 def main() -> None:
-    if sys.argv[1:2] == ["report"] and len(sys.argv) > 2:
+    if len(sys.argv) > 2 and sys.argv[1] in ("report", "compare"):
         import report
 
-        report.main(sys.argv[2:])
+        report.main(sys.argv[2:], compare_runs=sys.argv[1] == "compare")
         return
 
     evaluating = sys.argv[1:2] == ["evaluate"]

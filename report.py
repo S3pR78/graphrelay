@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -25,6 +26,22 @@ def token_counts(usage):
 
 def cell(value):
     return "n/a" if value is None else str(value).replace("|", "\\|").replace("\n", " ")
+
+
+@dataclass
+class Summary:
+    run: dict
+    source: Path
+    snapshot: Path
+    hits: int
+    scored: int
+    f1: float | None
+    tokens: int | None
+    seconds: float
+
+    @property
+    def rate(self):
+        return self.hits / self.run["question_count"]
 
 
 def section(folder):
@@ -109,19 +126,28 @@ def section(folder):
             "Scores unavailable. "
             + cell(run.get("scoring_error", "No completed pairs."))
         )
-    totals = [sum(col) if None not in col else "n/a" for col in zip(*counts)]
+    totals = [sum(col) if None not in col else None for col in zip(*counts)]
     lines.extend(
         [
             "",
             f"Runtime: {timing} · Tokens (input / output / total): "
-            + " / ".join(map(str, totals)),
+            + " / ".join(map(cell, totals)),
             "",
             "| Question | Outcome | F1 | Input | Output | Total |",
             "| --- | --- | ---: | ---: | ---: | ---: |",
             *rows,
         ]
     )
-    return "\n".join(lines), hits, count, seconds, source.resolve()
+    return "\n".join(lines), Summary(
+        run,
+        source.resolve(),
+        folder.resolve(),
+        hits,
+        len(scores) - 1 if scores else 0,
+        scores["average"]["set_F"] if scores else None,
+        totals[-1],
+        seconds,
+    )
 
 
 def report(folders):
@@ -130,14 +156,15 @@ def report(folders):
     seconds = 0.0
     seen = set()
     for folder in folders:
-        body, matched, questions, elapsed, source = section(folder)
+        body, summary = section(folder)
+        source = summary.source
         if source in seen:
             raise ValueError(f"Choose one snapshot per run: {source.name}")
         seen.add(source)
         sections.append(body)
-        hits += matched
-        count += questions
-        seconds += elapsed
+        hits += summary.hits
+        count += summary.run["question_count"]
+        seconds += summary.seconds
     return (
         "\n\n".join(
             [
@@ -152,11 +179,103 @@ def report(folders):
     )
 
 
-def main(args):
-    parser = argparse.ArgumentParser(prog="cli.py report", description=__doc__)
+def delta(value, baseline, fmt):
+    if value is None or baseline is None:
+        return "n/a"
+    return f"{value - baseline:{fmt}}"
+
+
+def comparison_table(group):
+    base = group[0]
+    run = base.run
+    graph = run["graph"]
+    if len(group) < 2:
+        raise ValueError(f"{graph}: provide at least two snapshots per graph")
+    fields = ("benchmark", "split", "language", "endpoint", "benchmark_sha256")
+    for item in group:
+        if any(not run[key] or item.run[key] != run[key] for key in fields) or (
+            item.run["timings"].keys() != run["timings"].keys()
+        ):
+            raise ValueError(
+                f"{graph}: different benchmark, language, endpoint or question IDs"
+            )
+    lines = [
+        f"## {cell(graph)} · {cell(run['benchmark'])}/{cell(run['split'])} · {cell(run['language'])}",
+        "",
+        "| Run | Model | Hit rate | Δ pp | Scored | F1 | Δ F1 | Tokens | Δ tokens | Time (s) | Δ s |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    n = run["question_count"]
+    for item in group:
+        label = item.source.name
+        if item.source != item.snapshot:
+            label += f"/{item.snapshot.name} (retry)"
+        if item is base:
+            label += " (baseline)"
+        changes = ["—"] * 4
+        if item is not base:
+            changes = [
+                delta(100 * item.rate, 100 * base.rate, "+.1f"),
+                delta(item.f1, base.f1, "+.3f"),
+                delta(item.tokens, base.tokens, "+d"),
+                delta(item.seconds, base.seconds, "+.3f"),
+            ]
+        row = [
+            label,
+            item.run["model"] or "saved answers",
+            f"{item.hits}/{n} ({item.rate:.1%})",
+            changes[0],
+            f"{item.scored}/{n}",
+            f"{item.f1:.3f}" if item.f1 is not None else None,
+            changes[1],
+            item.tokens,
+            changes[2],
+            f"{item.seconds:.3f}",
+            changes[3],
+        ]
+        lines.append("| " + " | ".join(map(cell, row)) + " |")
+    return "\n".join(lines)
+
+
+def compare(folders):
+    groups = {}
+    seen = set()
+    for folder in folders:
+        _, summary = section(folder)
+        if summary.snapshot in seen:
+            raise ValueError(f"Duplicate snapshot: {folder}")
+        seen.add(summary.snapshot)
+        groups.setdefault(summary.run["graph"], []).append(summary)
+    if not groups:
+        raise ValueError("Provide at least two runs")
+    return (
+        "\n\n".join(
+            [
+                "# GraphRelay experiment comparison",
+                "Changes are relative to the first row per graph. Hit rate uses all questions "
+                "and changes are in percentage points (pp). F1 covers scored pairs only. "
+                "Missing scores or incomplete token totals appear as n/a.",
+                "Positive time and token changes mean more usage. Saved answers exclude generation time. "
+                "Retries include the original runtime and reuse its responses.",
+                *(comparison_table(group) for group in groups.values()),
+            ]
+        )
+        + "\n"
+    )
+
+
+def main(args, *, compare_runs=False):
+    command = "compare" if compare_runs else "report"
+    description = (
+        "Compare saved runs against the first run per graph."
+        if compare_runs
+        else __doc__
+    )
+    parser = argparse.ArgumentParser(prog=f"cli.py {command}", description=description)
     parser.add_argument("runs", type=Path, nargs="+", help="Saved evaluation directory")
     options = parser.parse_args(args)
     try:
-        print(report(options.runs), end="")
+        render = compare if compare_runs else report
+        print(render(options.runs), end="")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         parser.error(f"Cannot read evaluation: {error}")

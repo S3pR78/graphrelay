@@ -173,6 +173,27 @@ hit rate. Precision, recall and F1 use the saved AKSW scores for executed
 pairs. Missing token counts appear as `n/a`, including totals with incomplete
 coverage. Each row shows the question ID, outcome, F1 and token counts.
 
+## Compare experiments offline
+
+Pass two or more saved directories per graph in the order you want to compare
+them. The first directory for each graph is its baseline. The command prints
+Markdown and does not contact a model or endpoint.
+
+```bash
+python3 cli.py compare path/to/baseline path/to/variant-a path/to/variant-b > comparison.md
+```
+
+Within each graph, the benchmark checksum, split, language, endpoint and
+question IDs must match. Each change is the row value minus its baseline.
+Hit rate changes use percentage points. Check the scored counts before
+interpreting F1 because failed queries can change which questions contribute.
+Negative token and runtime changes mean savings. Missing measurements
+produce `n/a` for the corresponding change.
+
+A retry can be compared with its original run to inspect recovery. It reuses
+the same model responses and adds retry time. Saved-answer runs exclude
+generation time, so compare timings within the same execution mode.
+
 ## Run offline checks
 
 With the extension built and the project environment active, run these checks

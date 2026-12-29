@@ -1,11 +1,12 @@
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from report import report
+from report import compare, read, report
 
 CLI = Path(__file__).resolve().parents[1] / "cli.py"
 
@@ -101,6 +102,9 @@ def test_offline_cli_combines_retry_and_second_graph(run, tmp_path):
     assert "HTTP 429" in result.stdout
     assert "HTTP 502" not in result.stdout
     assert "n/a / n/a / n/a" in result.stdout
+    comparison = compare([run, retry])
+    assert "original/retry (retry)" in comparison
+    assert "2/2 | 0.500 | -0.500 | n/a | n/a | 5.000 | +2.000" in comparison
     with pytest.raises(ValueError, match="one snapshot"):
         report([run, retry])
 
@@ -109,3 +113,64 @@ def test_reject_inconsistent_results(run):
     save(run, "reference", {"another": {"Berlin": 1}})
     with pytest.raises(ValueError, match="Inconsistent"):
         report([run])
+
+
+def test_compare_cli_uses_first_baseline_for_all_variants(run, tmp_path):
+    fast = shutil.copytree(run, tmp_path / "fast")
+    slow = shutil.copytree(run, tmp_path / "slow")
+    for folder, seconds, tokens in [(run, 3, 10), (fast, 2, 7), (slow, 5, 12)]:
+        save(folder, "run", dict(read(folder, "run"), total_seconds=seconds))
+        save(
+            folder,
+            "responses",
+            {key: {"usage": {"total_tokens": tokens}} for key in ["one", "two"]},
+        )
+    save(fast, "predicted", {"one": {"Paris": 1}})
+    zero = {"set_P": 0, "set_recall": 0, "set_F": 0}
+    save(fast, "metrics", {"one": zero, "average": zero})
+    result = subprocess.run(
+        [sys.executable, CLI, "compare", run, fast, slow],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert (
+        "0/2 (0.0%) | -50.0 | 1/2 | 0.000 | -1.000 | 14 | -6 | 2.000 | -1.000"
+        in result.stdout
+    )
+    assert (
+        "1/2 (50.0%) | +0.0 | 1/2 | 1.000 | +0.000 | 24 | +4 | 5.000 | +2.000"
+        in result.stdout
+    )
+
+
+def test_compare_incomplete_measurements(run, tmp_path):
+    other = shutil.copytree(run, tmp_path / "other")
+    save(other, "run", dict(read(other, "run"), scoring_error="Unavailable"))
+    save(other, "responses", {"one": {"usage": {"total_tokens": 1}}})
+    assert "0/2 | n/a | n/a | n/a | n/a |" in compare([run, other])
+
+
+@pytest.mark.parametrize(
+    "field", ["endpoint", "benchmark_sha256", "split", "language", "benchmark"]
+)
+def test_compare_requires_matching_inputs(run, tmp_path, field):
+    other = shutil.copytree(run, tmp_path / "other")
+    save(other, "run", {**read(other, "run"), field: "different"})
+    with pytest.raises(ValueError, match="different benchmark"):
+        compare([run, other])
+
+
+def test_compare_groups_by_graph(run, tmp_path):
+    other = shutil.copytree(run, tmp_path / "other")
+    save(other, "run", dict(read(other, "run"), graph="wikidata"))
+    with pytest.raises(ValueError, match="at least two"):
+        compare([run, other])
+    with pytest.raises(ValueError, match="Duplicate"):
+        compare([run, run])
+    db = shutil.copytree(run, tmp_path / "db")
+    wd = shutil.copytree(other, tmp_path / "wd")
+    result = compare([run, other, db, wd])
+    assert result.count("(baseline)") == 2
+    assert "## dbpedia" in result and "## wikidata" in result
