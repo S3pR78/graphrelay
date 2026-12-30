@@ -67,6 +67,32 @@ model = "recursive/flint-v1.1:free"
 Repeat the dry run to confirm the new model ID, then send the same prompt.
 If you see HTTP 429, wait for the suggested retry interval, if provided.
 
+## Ask a question
+
+Use the [OpenRouter setup](#send-a-prompt) and the Python environment with
+the Rust extension from the [evaluation setup](#evaluate-sparql). The AKSW
+client is only needed for benchmarks. Preview the prompt without a key or network:
+
+```bash
+python cli.py ask --graph dbpedia --dry-run "What is the capital of Germany?"
+```
+
+Each command below makes one potentially billable model request. GraphRelay
+extracts the generated query, validates it and sends it to the selected public
+endpoint. Use only questions you are comfortable sharing with these services.
+
+```bash
+python cli.py ask --graph dbpedia "What is the capital of Germany?"
+python cli.py ask --graph wikidata "What is the capital of Germany?"
+```
+
+The JSON output includes the question, graph, model, extracted query, token
+usage, cost in credits and timings in seconds. Inspect `result.results.bindings`
+for the returned rows. An empty list means no matches. Missing usage or cost
+is `null`. Invalid model output stops before the endpoint call. There are no
+automatic retries. To generate a query without executing it, use
+`python cli.py --graph dbpedia "What is the capital of Germany?"`.
+
 ## Run a SPARQL query
 
 Use the Python environment and Rust extension from the [evaluation setup](#evaluate-sparql).

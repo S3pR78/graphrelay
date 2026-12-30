@@ -175,9 +175,17 @@ def main() -> None:
         report.main(sys.argv[2:], compare_runs=sys.argv[1] == "compare")
         return
 
+    asking = sys.argv[1:2] == ["ask"]
     evaluating = sys.argv[1:2] == ["evaluate"]
     querying = len(sys.argv) > 2 and sys.argv[1] == "query"
-    if querying:
+    if asking:
+        parser = argparse.ArgumentParser(
+            prog="cli.py ask",
+            description="Generate and execute a SELECT query for one question.",
+        )
+        parser.add_argument("--graph", required=True)
+        parser.add_argument("prompt", metavar="question")
+    elif querying:
         parser = argparse.ArgumentParser(
             prog="cli.py query",
             description="Run a SPARQL SELECT query without a model.",
@@ -208,7 +216,7 @@ def main() -> None:
     else:
         parser = argparse.ArgumentParser(
             description="Send a prompt to OpenRouter.",
-            epilog="For SPARQL, see 'python cli.py query --help'. For benchmark runs, see 'python cli.py evaluate --help'. List saved runs with 'python cli.py experiments list'.",
+            epilog="For natural-language questions, see 'python cli.py ask --help'. For SPARQL, see 'python cli.py query --help'. For benchmark runs, see 'python cli.py evaluate --help'. List saved runs with 'python cli.py experiments list'.",
         )
         parser.add_argument("prompt", help="The prompt to send.")
         parser.add_argument(
@@ -219,7 +227,9 @@ def main() -> None:
         action="store_true",
         help="Check inputs locally without sending requests.",
     )
-    args = parser.parse_args(sys.argv[2:] if evaluating or querying else sys.argv[1:])
+    args = parser.parse_args(
+        sys.argv[2:] if asking or evaluating or querying else sys.argv[1:]
+    )
 
     config_path = Path(__file__).with_name("config.toml")
     try:
@@ -274,6 +284,28 @@ def main() -> None:
             )
             return
 
+        if asking:
+            if not args.prompt.strip():
+                parser.error("Expected a non-empty question.")
+            if not args.dry_run:
+                from pipeline import ask
+
+                result = ask(
+                    args.prompt,
+                    make_prompt=make_prompt,
+                    generate=lambda prompt: ask_openrouter(
+                        prompt, config["model"], read_api_key(parser)
+                    ),
+                )
+                print(
+                    json.dumps(
+                        {"graph": args.graph, "model": config["model"], **result},
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                )
+                return
+
         endpoint, prompt = make_prompt(args.prompt)
         if args.dry_run:
             print(f"Provider: {config['provider']}")
@@ -287,7 +319,7 @@ def main() -> None:
     except ImportError as error:
         if error.name == "graphrelay_core":
             parser.error(
-                "Build or update graphrelay_core for evaluation. "
+                "Build or update graphrelay_core for SPARQL. "
                 "See 'Evaluate SPARQL' in the README."
             )
         if isinstance(error, ModuleNotFoundError):

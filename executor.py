@@ -3,6 +3,7 @@
 import json
 from contextlib import closing
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from time import monotonic
 from urllib.parse import urlencode, urlsplit
 
 from graphrelay_core import validate_query
@@ -37,9 +38,15 @@ def check_query(text):
     check(tree)
 
 
-def execute_query(endpoint: str, query: str, *, timeout: float = 60) -> dict:
+def execute_query(
+    endpoint: str, query: str, *, timeout: float = 60, timings: dict | None = None
+) -> dict:
     """Return SPARQL Results JSON, preserving typed bindings and empty result sets."""
+    start = monotonic()
     check_query(query)
+    if timings is not None:
+        timings["validation_seconds"] = round(monotonic() - start, 6)
+    start = monotonic()
     url = urlsplit(endpoint)
     if (
         url.scheme not in ("http", "https")
@@ -89,4 +96,6 @@ def execute_query(endpoint: str, query: str, *, timeout: float = 60) -> dict:
         )
     ):
         raise RuntimeError("Expected SPARQL SELECT results.")
+    if timings is not None:
+        timings["endpoint_seconds"] = round(monotonic() - start, 6)
     return data

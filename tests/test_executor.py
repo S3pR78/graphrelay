@@ -136,3 +136,95 @@ def test_endpoint_failure(connection, monkeypatch, capsys, status, body, message
     assert output.out == ""
     assert message in output.err
     assert "private details" not in output.err
+
+
+@pytest.mark.parametrize(
+    "graph, host, prefix",
+    [
+        ("dbpedia", "dbpedia.org", "dbo"),
+        ("wikidata", "query.wikidata.org", "wdt"),
+    ],
+)
+def test_ask_pipeline(connection, monkeypatch, capsys, graph, host, prefix):
+    question = "Was ist die Hauptstadt von Deutschland?"
+    usage = {"prompt_tokens": 70, "completion_tokens": 20, "total_tokens": 90}
+    prompts = []
+
+    def generate(prompt, model, key):
+        prompts.append(prompt)
+        assert f"PREFIX {prefix}:" in prompt
+        assert question in prompt
+        assert key == "test-key"
+        return cli.ModelResponse(f"```sparql\n{QUERY}\n```", usage, 0.000123)
+
+    monkeypatch.setattr(cli, "ask_openrouter", generate)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr(sys, "argv", ["cli.py", "ask", "--graph", graph, question])
+    cli.main()
+    output = capsys.readouterr()
+    assert "test-key" not in output.out + output.err
+    data = json.loads(output.out)
+    assert len(prompts) == 1
+    assert data["graph"] == graph and data["question"] == question
+    assert data["query"].strip() == QUERY
+    assert data["usage"] == usage and data["cost_credits"] == 0.000123
+    assert data["result"] == RESULT
+    assert set(data["timings"]) == {
+        "total_seconds",
+        "generation_seconds",
+        "validation_seconds",
+        "endpoint_seconds",
+    }
+    assert all(value >= 0 for value in data["timings"].values())
+    (request,) = connection.calls
+    assert request[0] == host
+    assert parse_qs(urlsplit(request[3]).query)["query"] == [data["query"]]
+    assert "Authorization" not in request[4]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "invalid",
+        "SELECT * WHERE { SERVICE <https://example.org> { ?s ?p ?o } }",
+        "```sparql\ninvalid\n```\n```sparql\ninvalid\n```",
+    ],
+)
+def test_ask_rejects_bad_model_output(connection, monkeypatch, capsys, raw):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr(cli, "ask_openrouter", lambda *_: cli.ModelResponse(raw))
+    monkeypatch.setattr(
+        sys, "argv", ["cli.py", "ask", "--graph", "dbpedia", "Question"]
+    )
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 1
+    assert not connection.calls
+    assert capsys.readouterr().out == ""
+
+
+def test_ask_preview_without_key(connection, monkeypatch, capsys):
+    monkeypatch.setattr(
+        sys, "argv", ["cli.py", "ask", "--graph", "wikidata", "--dry-run", "Question"]
+    )
+    cli.main()
+    out = capsys.readouterr().out
+    assert "https://query.wikidata.org/sparql" in out and "Question: Question" in out
+    assert not connection.calls
+
+
+@pytest.mark.parametrize(
+    "graph, question, error",
+    [
+        ("unknown", "Question", "Unknown graph"),
+        ("dbpedia", "   ", "non-empty question"),
+        ("dbpedia", "Question", "OPENROUTER_API_KEY"),
+    ],
+)
+def test_ask_input_errors(connection, monkeypatch, capsys, graph, question, error):
+    monkeypatch.setattr(sys, "argv", ["cli.py", "ask", "--graph", graph, question])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    assert error in capsys.readouterr().err
+    assert not connection.calls
