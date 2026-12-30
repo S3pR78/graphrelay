@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import graphrelay_core
 import pytest
@@ -166,6 +167,9 @@ def test_rejected_response_never_reaches_endpoint(project, monkeypatch, raw, sta
     assert read(folder / "responses.json")[key]["response"] == raw
     assert read(folder / "responses.json")[key]["usage"] == USAGE
     assert read(folder / "answers.json") == []
+    times = read(folder / "run.json")["timings"][key]
+    assert ("validation_seconds" in times) == (stage == "validation")
+    assert "endpoint_seconds" not in times
     assert read(folder / "errors.json")[key]["stage"] == stage
     assert read(folder / "run.json")["scored"] == 0
 
@@ -190,7 +194,7 @@ def test_generate_and_score(project, monkeypatch, capsys):
     def generate(prompt, model, api_key):
         assert api_key == "test-key"
         assert "Vorwahl von Berlin" in prompt and "areaCode" not in prompt
-        return cli.ModelResponse(raw, USAGE)
+        return cli.ModelResponse(raw, USAGE, 0.000123)
 
     def aksw(*args):
         if args[0] == "--version":
@@ -207,6 +211,10 @@ def test_generate_and_score(project, monkeypatch, capsys):
         scores = {"set_P": 1.0, "set_recall": 1.0, "set_F": 1.0}
         return json.dumps({key: scores, "average": scores})
 
+    ticks = iter([0, 1, 1.25, 2, 2.000017, 3, 3.125, 4, 4.375, 5])
+    monkeypatch.setattr(
+        evaluation, "time", SimpleNamespace(monotonic=lambda: next(ticks))
+    )
     monkeypatch.setattr(cli, "ask_openrouter", generate)
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     monkeypatch.setattr(evaluation, "aksw", aksw)
@@ -230,6 +238,15 @@ def test_generate_and_score(project, monkeypatch, capsys):
     assert entry["categories"] == {}
     assert "1/1 exact matches (100.0%)" in report
     assert "70 / 20 / 90" in report
+    assert read(folder / "responses.json")[key]["cost_credits"] == 0.000123
+    assert read(folder / "run.json")["timings"][key] == {
+        "generation_seconds": 0.25,
+        "validation_seconds": 0.000017,
+        "reference_seconds": 0.125,
+        "prediction_seconds": 0.375,
+        "endpoint_seconds": 0.5,
+    }
+    assert "0.000123 | 0.250000 | 0.000017 | 0.125000 | 0.375000 | 0.500000" in report
     assert read(folder / "errors.json") == {}
     assert all("test-key" not in file.read_text() for file in folder.iterdir())
 
@@ -259,6 +276,12 @@ def test_replay_separates_endpoint_errors_from_empty_results(project, monkeypatc
     }
     assert read(folder / "run.json")["scored"] == 0
     assert read(folder / "responses.json")[key]["usage"] is None
+    assert read(folder / "responses.json")[key]["cost_credits"] == 0
+    times = read(folder / "run.json")["timings"][key]
+    assert "generation_seconds" not in times
+    assert times["endpoint_seconds"] == round(
+        times["reference_seconds"] + times["prediction_seconds"], 6
+    )
     assert not (folder / "metrics.json").exists()
     (entry,) = read(folder / "error_analysis.json")["runs"]
     assert entry["scored"] == 0 and not entry["scoring_failed"]
@@ -336,3 +359,21 @@ def test_partial_run_scores_valid_empty_prediction(project, monkeypatch):
         "SYNTAX_ERROR": {"count": 1, "question_ids": ["qald9plus_dbpedia:143-de"]},
         "EMPTY_RESULT": {"count": 1, "question_ids": [key]},
     }
+
+
+def test_failed_generation_keeps_duration_without_inventing_cost(project, monkeypatch):
+    def fail(*args):
+        raise RuntimeError("HTTP 429")
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    monkeypatch.setattr(cli, "ask_openrouter", fail)
+    monkeypatch.setattr(
+        evaluation, "aksw", lambda *_: "text2sparql 2.1.0 (Python 3.12)"
+    )
+    with pytest.raises(SystemExit) as exc:
+        run(monkeypatch, "dbpedia")
+    assert exc.value.code == 1
+    (folder,) = (project / "results/qald9plus/dbpedia/runs").iterdir()
+    times = read(folder / "run.json")["timings"]["qald9plus_dbpedia:143-de"]
+    assert set(times) == {"generation_seconds"}
+    assert "Total model cost (credits): n/a" in (folder / "report.md").read_text()

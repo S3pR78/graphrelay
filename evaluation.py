@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.client import HTTPException
 from pathlib import Path
@@ -20,6 +21,16 @@ from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 
 from report import build_reports
+
+
+@contextmanager
+def measure(times, stage):
+    """Record elapsed time even if a stage raises an exception."""
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        times[f"{stage}_seconds"] = round(time.monotonic() - start, 6)
 
 
 def check_query(text):
@@ -223,36 +234,39 @@ def evaluate(args, config, root, make_prompt, generate):
             times = info["timings"][key] = {}
             stage = "generation"
             try:
-                begin = time.monotonic()
                 if saved:
-                    raw, usage = saved[key], None
+                    raw, usage, cost = saved[key], None, 0
                 else:
-                    response = generate(prompts[key])
-                    raw, usage = response.text, response.usage
-                    times["generation_seconds"] = round(time.monotonic() - begin, 3)
+                    with measure(times, stage):
+                        response = generate(prompts[key])
+                    raw, usage, cost = (
+                        response.text,
+                        response.usage,
+                        response.cost_credits,
+                    )
                     print(response.token_summary(), flush=True)
                 responses[key] = {
                     "prompt": None if saved else prompts[key],
                     "response": raw,
                     "usage": usage,
+                    "cost_credits": cost,
                 }
                 stage = "extraction"
                 query = extract_query(raw)
                 stage = "validation"
-                check_query(query)
+                with measure(times, stage):
+                    check_query(query)
                 row = {"qname": key, "query": query}
                 answers.append(row)
                 save(answer, [row])
                 # Isolate each pair so a failed endpoint request cannot score as zero.
                 save(one, {"dataset": dataset, "questions": [q]})
                 stage = "reference"
-                begin = time.monotonic()
-                target = json.loads(aksw(*options))[key]
-                times["reference_seconds"] = round(time.monotonic() - begin, 3)
+                with measure(times, stage):
+                    target = json.loads(aksw(*options))[key]
                 stage = "prediction"
-                begin = time.monotonic()
-                result = json.loads(aksw(*options, "-a", answer))[key]
-                times["prediction_seconds"] = round(time.monotonic() - begin, 3)
+                with measure(times, stage):
+                    result = json.loads(aksw(*options, "-a", answer))[key]
                 reference[key], predicted[key] = target, result
             except (ValueError, KeyError, RuntimeError, HTTPException, OSError) as exc:
                 message = (
@@ -262,6 +276,10 @@ def evaluate(args, config, root, make_prompt, generate):
                 )
                 errors[key] = {"stage": stage, "error": message}
                 print(f"{key} ({stage}): {message}", file=sys.stderr)
+            if "reference_seconds" in times:
+                times["endpoint_seconds"] = round(
+                    times["reference_seconds"] + times.get("prediction_seconds", 0), 6
+                )
             save(run / "responses.json", responses)
             save(run / "answers.json", answers)
             save(run / "errors.json", errors)

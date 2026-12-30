@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 
@@ -92,6 +93,41 @@ def error_category(error):
             return "ENDPOINT_ERROR"
         return "EXECUTION_ERROR"
     return "UNKNOWN_ERROR"
+
+
+def performance_table(run, responses):
+    lines = [
+        "### Model cost and timings",
+        "",
+        "| Question | Cost (credits) | Generation (s) | Validation (s) | Reference (s) | Prediction (s) | Endpoint total (s) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    costs = []
+    for key, times in run["timings"].items():
+        cost = responses.get(key, {}).get("cost_credits")
+        if cost is not None:
+            costs.append(Decimal(str(cost)))
+        endpoint = times.get("endpoint_seconds")
+        if (
+            endpoint is None
+            and "reference_seconds" in times
+            and "prediction_seconds" in times
+        ):
+            endpoint = times["reference_seconds"] + times["prediction_seconds"]
+        durations = [
+            times.get(f"{stage}_seconds")
+            for stage in ("generation", "validation", "reference", "prediction")
+        ]
+        durations.append(endpoint)
+        row = [
+            key,
+            cost,
+            *(f"{value:.6f}" if value is not None else None for value in durations),
+        ]
+        lines.append("| " + " | ".join(map(cell, row)) + " |")
+    total = format(sum(costs), "f") if len(costs) == run["question_count"] else "n/a"
+    lines.extend(["", f"Total model cost (credits): {total}"])
+    return lines
 
 
 def section(folder, *, details=True):
@@ -212,6 +248,14 @@ def section(folder, *, details=True):
             *rows,
         ]
     )
+    lines.extend(["", *performance_table(run, responses)])
+    if source != folder:
+        lines.extend(
+            [
+                "",
+                "Per-question measurements cover the original run only. Retry time is included in overall runtime.",
+            ]
+        )
     if issues:
         lines.extend(
             [

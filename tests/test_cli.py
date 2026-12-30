@@ -12,7 +12,7 @@ CLI = Path(__file__).resolve().parents[1] / "cli.py"
 
 
 @pytest.mark.parametrize(
-    "usage, expected",
+    "usage, expected, cost",
     [
         (
             {
@@ -22,20 +22,29 @@ CLI = Path(__file__).resolve().parents[1] / "cli.py"
                 "cost": 1,
             },
             {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15},
+            1,
         ),
         (
             {"prompt_tokens": 12, "completion_tokens": 0},
             {"prompt_tokens": 12, "completion_tokens": 0, "total_tokens": 12},
+            None,
         ),
         (
             {"prompt_tokens": -1, "completion_tokens": True, "total_tokens": 15},
             {"prompt_tokens": None, "completion_tokens": None, "total_tokens": 15},
+            None,
         ),
-        (None, None),
-        ({}, None),
+        (None, None, None),
+        ({}, None, None),
+        ({"cost": 0.000123}, None, 0.000123),
+        ({"cost": 0}, None, 0),
+        ({"cost": -1}, None, None),
+        ({"cost": True}, None, None),
+        ({"cost": "unknown"}, None, None),
+        ({"cost": float("nan")}, None, None),
     ],
 )
-def test_openrouter_token_usage(monkeypatch, usage, expected):
+def test_openrouter_token_usage(monkeypatch, usage, expected, cost):
     class Connection:
         def request(self, *args):
             pass
@@ -53,6 +62,7 @@ def test_openrouter_token_usage(monkeypatch, usage, expected):
     result = cli.ask_openrouter("Hi", "test", "dummy")
     assert result.text == "Hello"
     assert result.usage == expected
+    assert result.cost_credits == cost
 
 
 def test_graph_prompt_keeps_tokens_separate_from_query(monkeypatch, capsys):

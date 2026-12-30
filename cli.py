@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import os
 import sys
 import tomllib
@@ -44,6 +45,7 @@ def rate_limit_message(response: HTTPResponse) -> str:
 class ModelResponse(NamedTuple):
     text: str
     usage: dict[str, int | None] | None = None
+    cost_credits: float | None = None
 
     def token_summary(self) -> str:
         if self.usage is None:
@@ -99,7 +101,11 @@ def ask_openrouter(prompt: str, model: str, api_key: str) -> ModelResponse:
 
     if not isinstance(answer, str) or not answer.strip():
         raise RuntimeError("OpenRouter returned no text.")
-    return ModelResponse(answer, token_usage(data))
+    usage = data.get("usage")
+    cost = usage.get("cost") if isinstance(usage, dict) else None
+    if type(cost) not in (int, float) or cost < 0 or not math.isfinite(cost):
+        cost = None
+    return ModelResponse(answer, token_usage(data), cost)
 
 
 def graph_prompt(graphs: dict, name: str, question: str) -> tuple[str, str]:

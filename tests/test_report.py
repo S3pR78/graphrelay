@@ -329,3 +329,10 @@ def test_error_analysis_counts_each_miss_once(run):
     result = report([run])
     assert "| EMPTY_REFERENCE | 1 | one |" in result
     assert "| EMPTY_RESULT | 1 | two |" in result
+
+
+def test_model_cost_requires_complete_coverage(run):
+    save(run, "responses", {"one": {"cost_credits": 0.1}})
+    assert "Total model cost (credits): n/a" in report([run])
+    save(run, "responses", {"one": {"cost_credits": 0.1}, "two": {"cost_credits": 0.2}})
+    assert "Total model cost (credits): 0.3\n" in report([run])
