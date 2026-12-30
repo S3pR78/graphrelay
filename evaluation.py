@@ -19,6 +19,8 @@ from pyparsing import ParseBaseException, ParseResults
 from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 
+from report import report
+
 
 def check_query(text):
     """Only send read-only queries without external datasets or federation."""
@@ -276,6 +278,10 @@ def evaluate(args, config, root, make_prompt, generate):
     finally:
         info["total_seconds"] = round(time.monotonic() - start, 3)
         save(run / "run.json", info)
+        try:
+            (run / "report.md").write_text(report([run]), encoding="utf-8")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            print(f"Could not write report.md: {error}", file=sys.stderr)
         print(
             f"Scored: {info['scored']}/{len(cases)} | Failed: {len(errors)} | {info['total_seconds']}s"
         )

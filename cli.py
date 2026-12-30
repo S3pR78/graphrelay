@@ -152,6 +152,18 @@ def read_api_key(parser) -> str:
 
 
 def main() -> None:
+    if len(sys.argv) > 2 and sys.argv[1] == "experiments":
+        import report
+
+        report.experiments(sys.argv[2:])
+        return
+
+    if len(sys.argv) > 2 and sys.argv[1] in ("report", "compare"):
+        import report
+
+        report.main(sys.argv[2:], compare_runs=sys.argv[1] == "compare")
+        return
+
     evaluating = sys.argv[1:2] == ["evaluate"]
     if evaluating:
         parser = argparse.ArgumentParser(
@@ -174,7 +186,7 @@ def main() -> None:
     else:
         parser = argparse.ArgumentParser(
             description="Send a prompt to OpenRouter.",
-            epilog="For benchmark runs, see 'python cli.py evaluate --help'.",
+            epilog="For benchmark runs, see 'python cli.py evaluate --help'. List saved runs with 'python cli.py experiments list'.",
         )
         parser.add_argument("prompt", help="The prompt to send.")
         parser.add_argument(

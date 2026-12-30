@@ -1,0 +1,347 @@
+"""Build Markdown reports from local GraphRelay evaluation files."""
+
+import argparse
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def read(folder, name):
+    path = folder / f"{name}.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{path}: {error}") from error
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected a JSON object in {path}")
+    return data
+
+
+def token_counts(usage):
+    return [
+        (usage or {}).get(key)
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+    ]
+
+
+def cell(value):
+    return "n/a" if value is None else str(value).replace("|", "\\|").replace("\n", " ")
+
+
+@dataclass
+class Summary:
+    run: dict
+    source: Path
+    snapshot: Path
+    hits: int
+    scored: int
+    f1: float | None
+    tokens: int | None
+    seconds: float
+
+    @property
+    def rate(self):
+        return self.hits / self.run["question_count"]
+
+
+def section(folder, *, details=True):
+    run = read(folder, "run")
+    source = folder
+    retry = 0
+    if "retry_seconds" in run:
+        # A retry snapshot contains merged scores but inherits the original prompts.
+        source = folder.parent
+        original = read(source, "run")
+        if Path(run["source"]).name != source.name or any(
+            run[field] != original[field]
+            for field in ("model", "endpoint", "benchmark_sha256")
+        ):
+            raise ValueError(f"Retry does not match its parent run: {folder}")
+        retry = run["retry_seconds"]
+        run = original
+
+    refs = read(folder, "reference")
+    predictions = read(folder, "predicted")
+    errors = read(folder, "errors")
+    responses = read(source, "responses")
+    keys = run["timings"].keys()
+    count = run["question_count"]
+    if (
+        not count
+        or len(keys) != count
+        or refs.keys() != predictions.keys()
+        or predictions.keys() & errors.keys()
+        or predictions.keys() | errors.keys() != keys
+        or not responses.keys() <= keys
+    ):
+        raise ValueError(f"Inconsistent question IDs or counts in {folder}")
+    scores = {}
+    if predictions and not run.get("scoring_error"):
+        scores = read(folder, "metrics")
+        if scores.keys() != predictions.keys() | {"average"}:
+            raise ValueError(f"Inconsistent metric IDs in {folder}")
+
+    hits = empty = 0
+    rows = []
+    counts = []
+    for key in keys:
+        tokens = token_counts(responses.get(key, {}).get("usage"))
+        counts.append(tokens)
+        if key in errors:
+            error = errors[key]
+            outcome = f"{error['stage']} — {error['error']}"
+        elif not refs[key]:
+            outcome = "Empty reference"
+        elif not predictions[key]:
+            outcome = "Empty prediction"
+            empty += 1
+        elif set(predictions[key]) == set(refs[key]):
+            outcome = "Hit"
+            hits += 1
+        else:
+            outcome = "Mismatch"
+        if not details:
+            continue
+        f1 = f"{scores[key]['set_F']:.3f}" if key in scores else "n/a"
+        rows.append("| " + " | ".join(map(cell, [key, outcome, f1, *tokens])) + " |")
+
+    seconds = run["total_seconds"] + retry
+    totals = [sum(col) if None not in col else None for col in zip(*counts)]
+    summary = Summary(
+        run,
+        source.resolve(),
+        folder.resolve(),
+        hits,
+        len(scores) - 1 if scores else 0,
+        scores["average"]["set_F"] if scores else None,
+        totals[-1],
+        seconds,
+    )
+    if not details:
+        return "", summary
+
+    timing = f"{seconds:.3f} s"
+    if retry:
+        timing += f" ({run['total_seconds']:.3f} s original + {retry:.3f} s retry)"
+    lines = [
+        f"## {cell(run['graph'])} · {cell(run['benchmark'])}/{cell(run['split'])} · {run['language']}",
+        "",
+        f"Model: {cell(run['model'] or 'saved answers')} · Run: `{source.name}`",
+        "",
+        f"**Exact matches: {hits}/{count} ({hits / count:.1%})** · Scored: {len(scores) - 1 if scores else 0}/{count} · "
+        f"Empty predictions: {empty} · Errors: {len(errors)}",
+        "",
+    ]
+    if scores:
+        avg = scores["average"]
+        lines.append(
+            f"Precision: {avg['set_P']:.3f} · Recall: {avg['set_recall']:.3f} · F1: {avg['set_F']:.3f}"
+        )
+    else:
+        lines.append(
+            "Scores unavailable. "
+            + cell(run.get("scoring_error", "No completed pairs."))
+        )
+    lines.extend(
+        [
+            "",
+            f"Runtime: {timing} · Tokens (input / output / total): "
+            + " / ".join(map(cell, totals)),
+            "",
+            "| Question | Outcome | F1 | Input | Output | Total |",
+            "| --- | --- | ---: | ---: | ---: | ---: |",
+            *rows,
+        ]
+    )
+    return "\n".join(lines), summary
+
+
+def report(folders):
+    sections = []
+    hits = count = 0
+    seconds = 0.0
+    seen = set()
+    for folder in folders:
+        body, summary = section(folder)
+        source = summary.source
+        if source in seen:
+            raise ValueError(f"Choose one snapshot per run: {source.name}")
+        seen.add(source)
+        sections.append(body)
+        hits += summary.hits
+        count += summary.run["question_count"]
+        seconds += summary.seconds
+    return (
+        "\n\n".join(
+            [
+                "# GraphRelay evaluation",
+                f"**{hits}/{count} exact matches ({hits / count:.1%})** · Total runtime: {seconds:.3f} s",
+                "Exact matches require equal nonempty answer sets. All questions count toward the hit rate. "
+                "Precision, recall and F1 cover scored pairs only. Token totals require complete counts.",
+                *sections,
+            ]
+        )
+        + "\n"
+    )
+
+
+def delta(value, baseline, fmt):
+    if value is None or baseline is None:
+        return "n/a"
+    return f"{value - baseline:{fmt}}"
+
+
+def comparison_table(group):
+    base = group[0]
+    run = base.run
+    graph = run["graph"]
+    if len(group) < 2:
+        raise ValueError(f"{graph}: provide at least two snapshots per graph")
+    fields = ("benchmark", "split", "language", "endpoint", "benchmark_sha256")
+    for item in group:
+        if any(not run[key] or item.run[key] != run[key] for key in fields) or (
+            item.run["timings"].keys() != run["timings"].keys()
+        ):
+            raise ValueError(
+                f"{graph}: different benchmark, language, endpoint or question IDs"
+            )
+    lines = [
+        f"## {cell(graph)} · {cell(run['benchmark'])}/{cell(run['split'])} · {cell(run['language'])}",
+        "",
+        "| Run | Model | Hit rate | Δ pp | Scored | F1 | Δ F1 | Tokens | Δ tokens | Time (s) | Δ s |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    n = run["question_count"]
+    for item in group:
+        label = item.source.name
+        if item.source != item.snapshot:
+            label += f"/{item.snapshot.name} (retry)"
+        if item is base:
+            label += " (baseline)"
+        changes = ["—"] * 4
+        if item is not base:
+            changes = [
+                delta(100 * item.rate, 100 * base.rate, "+.1f"),
+                delta(item.f1, base.f1, "+.3f"),
+                delta(item.tokens, base.tokens, "+d"),
+                delta(item.seconds, base.seconds, "+.3f"),
+            ]
+        row = [
+            label,
+            item.run["model"] or "saved answers",
+            f"{item.hits}/{n} ({item.rate:.1%})",
+            changes[0],
+            f"{item.scored}/{n}",
+            f"{item.f1:.3f}" if item.f1 is not None else None,
+            changes[1],
+            item.tokens,
+            changes[2],
+            f"{item.seconds:.3f}",
+            changes[3],
+        ]
+        lines.append("| " + " | ".join(map(cell, row)) + " |")
+    return "\n".join(lines)
+
+
+def compare(folders):
+    groups = {}
+    seen = set()
+    for folder in folders:
+        _, summary = section(folder, details=False)
+        if summary.snapshot in seen:
+            raise ValueError(f"Duplicate snapshot: {folder}")
+        seen.add(summary.snapshot)
+        groups.setdefault(summary.run["graph"], []).append(summary)
+    if not groups:
+        raise ValueError("Provide at least two runs")
+    return (
+        "\n\n".join(
+            [
+                "# GraphRelay experiment comparison",
+                "Changes are relative to the first row per graph. Hit rate uses all questions "
+                "and changes are in percentage points (pp). F1 covers scored pairs only. "
+                "Missing scores or incomplete token totals appear as n/a.",
+                "Positive time and token changes mean more usage. Saved answers exclude generation time. "
+                "Retries include the original runtime and reuse its responses.",
+                *(comparison_table(group) for group in groups.values()),
+            ]
+        )
+        + "\n"
+    )
+
+
+def main(args, *, compare_runs=False):
+    command = "compare" if compare_runs else "report"
+    description = (
+        "Compare saved runs against the first run per graph."
+        if compare_runs
+        else __doc__
+    )
+    parser = argparse.ArgumentParser(prog=f"cli.py {command}", description=description)
+    parser.add_argument("runs", type=Path, nargs="+", help="Saved evaluation directory")
+    options = parser.parse_args(args)
+    try:
+        render = compare if compare_runs else report
+        print(render(options.runs), end="")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        parser.error(f"Cannot read evaluation: {error}")
+
+
+def experiments(args):
+    parser = argparse.ArgumentParser(
+        prog="cli.py experiments", description="List local evaluation runs offline."
+    )
+    parser.add_argument("action", choices=["list"])
+    parser.add_argument(
+        "--results-dir",
+        type=Path,
+        default=Path(__file__).with_name("results"),
+        help="Results directory (default: results next to cli.py)",
+    )
+    root = parser.parse_args(args).results_dir
+    if root.exists() and not root.is_dir():
+        parser.error(f"Not a directory: {root}")
+
+    rows = []
+    for path in sorted(root.glob("*/*/runs/*/**/run.json")):
+        folder = path.parent
+        relative = folder.relative_to(root)
+        try:
+            _, item = section(folder, details=False)
+            run = item.run
+            started = str(run.get("started_utc") or "")
+            count = run["question_count"]
+            retry = item.source != item.snapshot
+            row = [
+                started[:19].replace("T", " ") or None,
+                run["graph"],
+                f"{run['benchmark']}/{run['split']}/{run['language']}",
+                run["model"] or "saved answers",
+                f"{item.hits}/{count} ({item.rate:.1%})",
+                f"{item.scored}/{count}",
+                f"{item.f1:.3f}" if item.f1 is not None else None,
+                item.tokens,
+                f"{item.seconds:.3f}",
+                f"{relative} (retry)" if retry else relative,
+            ]
+            rows.append(
+                (
+                    started,
+                    str(item.source),
+                    not retry,
+                    "| " + " | ".join(map(cell, row)) + " |",
+                )
+            )
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            print(f"Skipping {relative}: {error}", file=sys.stderr)
+
+    if not rows:
+        print(f"No readable experiments found in {root}.")
+        return
+    print(
+        "| Started (UTC) | Graph | Benchmark/split/lang | Model | Hit rate | Scored | F1 | Tokens | Time (s) | Run |"
+    )
+    print("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |")
+    for *_, row in sorted(rows, key=lambda entry: entry[:3], reverse=True):
+        print(row)

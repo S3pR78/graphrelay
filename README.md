@@ -152,6 +152,62 @@ using the original language.
 text2sparql evaluate graphrelay reference.json predicted.json -l "['de']"
 ```
 
+## Evaluation reports
+
+Each evaluation writes `report.md` in its run directory, including partial
+runs. To rebuild a report from saved results or summarize several runs
+together, pass their directories to the offline command. It uses Python's
+standard library and prints Markdown to stdout.
+
+```bash
+python3 cli.py report path/to/dbpedia-run path/to/wikidata-run > baseline-report.md
+```
+
+For the [GPT-4.1 Mini baseline](BASELINE.md), pass the merged DBpedia retry
+directory inside the original run and the original Wikidata directory.
+The report reads the parent run's timing and token data and adds the retry
+duration once. Supply one snapshot per run.
+
+Exact matches require equal nonempty sets. All questions count toward the
+hit rate. Precision, recall and F1 use the saved AKSW scores for executed
+pairs. Missing token counts appear as `n/a`, including totals with incomplete
+coverage. Each row shows the question ID, outcome, F1 and token counts.
+
+## Experiment history
+
+```bash
+python cli.py experiments list
+python cli.py experiments list --results-dir /path/to/another/checkout/results
+```
+
+The command scans `results/<benchmark>/<graph>/runs/` next to the CLI on each
+invocation. It reads saved JSON offline, without an index or API key. Newest
+runs appear first. Retry snapshots follow their original run and include its
+runtime. The last column is relative to the selected results directory.
+Unreadable runs produce warnings on stderr. Missing F1 or token totals
+appear as `n/a`. Saved answers exclude model generation time.
+
+## Compare experiments offline
+
+Pass two or more saved directories per graph in the order you want to compare
+them. The first directory for each graph is its baseline. The command prints
+Markdown and does not contact a model or endpoint.
+
+```bash
+python3 cli.py compare path/to/baseline path/to/variant-a path/to/variant-b > comparison.md
+```
+
+Within each graph, the benchmark checksum, split, language, endpoint and
+question IDs must match. Each change is the row value minus its baseline.
+Hit rate changes use percentage points. Check the scored counts before
+interpreting F1 because failed queries can change which questions contribute.
+Negative token and runtime changes mean savings. Missing measurements
+produce `n/a` for the corresponding change.
+
+A retry can be compared with its original run to inspect recovery. It reuses
+the same model responses and adds retry time. Saved-answer runs exclude
+generation time, so compare timings within the same execution mode.
+
 ## Run offline checks
 
 With the extension built and the project environment active, run these checks
