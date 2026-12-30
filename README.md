@@ -175,6 +175,23 @@ coverage. Each row shows the question ID, outcome, F1 and token counts.
 
 ### Error analysis
 
+Each evaluation also writes `error_analysis.json` next to `report.md`.
+To export one or more existing snapshots offline, redirect JSON output to
+a new file. Pick one snapshot per original run.
+
+```bash
+python cli.py report --errors-json path/to/dbpedia-run path/to/wikidata-run > error_analysis.json
+```
+
+Schema version 1 contains a `runs` array. Each entry identifies the original
+run, optional retry, graph, benchmark, split, language and model. It records
+`question_count`, `hits`, `misses`, `scored` and `scoring_failed`.
+Each key in `categories` maps to a `count` and a list of `question_ids`.
+Counts sum to `misses`, including valid but incorrect results. A perfect run
+has an empty `categories` object. Look up execution details by question ID
+in the snapshot's `errors.json`. The export omits raw messages, prompts and
+model responses.
+
 Each graph with missed questions gets a table of categories, counts and
 question IDs. Each miss appears once. The question rows retain the original
 stage and message. Rebuild older reports with the same offline `report` command.

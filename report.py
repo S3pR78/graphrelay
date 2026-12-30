@@ -39,6 +39,27 @@ class Summary:
     f1: float | None
     tokens: int | None
     seconds: float
+    issues: dict[str, list[str]]
+
+    def error_analysis(self):
+        return {
+            "run_id": self.source.name,
+            "retry_id": self.snapshot.name if self.snapshot != self.source else None,
+            "graph": self.run["graph"],
+            "benchmark": self.run["benchmark"],
+            "split": self.run["split"],
+            "language": self.run["language"],
+            "model": self.run["model"],
+            "question_count": self.run["question_count"],
+            "hits": self.hits,
+            "misses": self.run["question_count"] - self.hits,
+            "scored": self.scored,
+            "scoring_failed": bool(self.run.get("scoring_error")),
+            "categories": {
+                name: {"count": len(ids), "question_ids": ids}
+                for name, ids in sorted(self.issues.items())
+            },
+        }
 
     @property
     def rate(self):
@@ -135,10 +156,10 @@ def section(folder, *, details=True):
         else:
             outcome = "Mismatch"
             category = "RESULT_MISMATCH"
-        if not details:
-            continue
         if category:
             issues.setdefault(category, []).append(key)
+        if not details:
+            continue
         f1 = f"{scores[key]['set_F']:.3f}" if key in scores else "n/a"
         rows.append("| " + " | ".join(map(cell, [key, outcome, f1, *tokens])) + " |")
 
@@ -153,6 +174,7 @@ def section(folder, *, details=True):
         scores["average"]["set_F"] if scores else None,
         totals[-1],
         seconds,
+        issues,
     )
     if not details:
         return "", summary
@@ -208,7 +230,13 @@ def section(folder, *, details=True):
 
 
 def report(folders):
+    return build_reports(folders)[0]
+
+
+def build_reports(folders):
+    """Build Markdown and machine-readable diagnostics from the same snapshots."""
     sections = []
+    analyses = []
     hits = count = 0
     seconds = 0.0
     seen = set()
@@ -219,10 +247,11 @@ def report(folders):
             raise ValueError(f"Choose one snapshot per run: {source.name}")
         seen.add(source)
         sections.append(body)
+        analyses.append(summary.error_analysis())
         hits += summary.hits
         count += summary.run["question_count"]
         seconds += summary.seconds
-    return (
+    markdown = (
         "\n\n".join(
             [
                 "# GraphRelay evaluation",
@@ -234,6 +263,7 @@ def report(folders):
         )
         + "\n"
     )
+    return markdown, {"schema_version": 1, "runs": analyses}
 
 
 def delta(value, baseline, fmt):
@@ -330,10 +360,21 @@ def main(args, *, compare_runs=False):
     )
     parser = argparse.ArgumentParser(prog=f"cli.py {command}", description=description)
     parser.add_argument("runs", type=Path, nargs="+", help="Saved evaluation directory")
+    if not compare_runs:
+        parser.add_argument(
+            "--errors-json",
+            action="store_true",
+            help="Print error analysis as JSON instead of Markdown.",
+        )
     options = parser.parse_args(args)
     try:
-        render = compare if compare_runs else report
-        print(render(options.runs), end="")
+        if compare_runs:
+            print(compare(options.runs), end="")
+        elif options.errors_json:
+            _, analysis = build_reports(options.runs)
+            print(json.dumps(analysis, ensure_ascii=False, indent=2))
+        else:
+            print(report(options.runs), end="")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         parser.error(f"Cannot read evaluation: {error}")
 

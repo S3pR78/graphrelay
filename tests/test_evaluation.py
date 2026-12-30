@@ -222,6 +222,12 @@ def test_generate_and_score(project, monkeypatch, capsys):
     assert read(folder / "responses.json")[key]["usage"] == USAGE
     assert read(folder / "metrics.json")[key]["set_F"] == 1.0
     report = (folder / "report.md").read_text()
+    analysis = read(folder / "error_analysis.json")
+    assert analysis["schema_version"] == 1
+    (entry,) = analysis["runs"]
+    assert entry["run_id"] == folder.name
+    assert entry["hits"] == 1 and entry["misses"] == 0
+    assert entry["categories"] == {}
     assert "1/1 exact matches (100.0%)" in report
     assert "70 / 20 / 90" in report
     assert read(folder / "errors.json") == {}
@@ -254,6 +260,9 @@ def test_replay_separates_endpoint_errors_from_empty_results(project, monkeypatc
     assert read(folder / "run.json")["scored"] == 0
     assert read(folder / "responses.json")[key]["usage"] is None
     assert not (folder / "metrics.json").exists()
+    (entry,) = read(folder / "error_analysis.json")["runs"]
+    assert entry["scored"] == 0 and not entry["scoring_failed"]
+    assert entry["categories"] == {"RATE_LIMIT": {"count": 1, "question_ids": [key]}}
 
 
 def test_aksw_error_with_success_exit_code(monkeypatch):
@@ -320,3 +329,10 @@ def test_partial_run_scores_valid_empty_prediction(project, monkeypatch):
     assert "Empty prediction | 0.000" in report
     assert "validation" in report
     assert "n/a / n/a / n/a" in report
+    (entry,) = read(folder / "error_analysis.json")["runs"]
+    assert entry["misses"] == entry["question_count"] == 2
+    assert entry["scored"] == 1
+    assert entry["categories"] == {
+        "SYNTAX_ERROR": {"count": 1, "question_ids": ["qald9plus_dbpedia:143-de"]},
+        "EMPTY_RESULT": {"count": 1, "question_ids": [key]},
+    }

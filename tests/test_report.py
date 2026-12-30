@@ -105,6 +105,22 @@ def test_offline_cli_combines_retry_and_second_graph(run, tmp_path):
     assert "| RATE_LIMIT | 1 | three |" in result.stdout
     assert "ENDPOINT_ERROR" not in result.stdout
     assert "n/a / n/a / n/a" in result.stdout
+    export = subprocess.run(
+        [sys.executable, CLI, "report", "--errors-json", retry, other],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+        env={},
+    )
+    first, second = json.loads(export.stdout)["runs"]
+    assert first["run_id"] == "original" and first["retry_id"] == "retry"
+    assert first["categories"] == {
+        "RESULT_MISMATCH": {"count": 1, "question_ids": ["two"]}
+    }
+    assert second["graph"] == "wikidata" and second["retry_id"] is None
+    assert second["categories"]["RATE_LIMIT"]["question_ids"] == ["three"]
+    assert "HTTP 429" not in export.stdout
     comparison = compare([run, retry])
     assert "original/retry (retry)" in comparison
     assert "2/2 | 0.500 | -0.500 | n/a | n/a | 5.000 | +2.000" in comparison
