@@ -67,6 +67,82 @@ model = "recursive/flint-v1.1:free"
 Repeat the dry run to confirm the new model ID, then send the same prompt.
 If you see HTTP 429, wait for the suggested retry interval, if provided.
 
+## Ask a question
+
+Use the [OpenRouter setup](#send-a-prompt) and the Python environment with
+the Rust extension from the [evaluation setup](#evaluate-sparql). The AKSW
+client is only needed for benchmarks. Preview the prompt without a key or network:
+
+```bash
+python cli.py ask --graph dbpedia --dry-run "What is the capital of Germany?"
+```
+
+Each command below makes one potentially billable model request. GraphRelay
+extracts the generated query, validates it and sends it to the selected public
+endpoint. Use only questions you are comfortable sharing with these services.
+
+```bash
+python cli.py ask --graph dbpedia "What is the capital of Germany?"
+python cli.py ask --graph wikidata "What is the capital of Germany?"
+```
+
+In a terminal, `ask` shows the answer first, followed by the SPARQL query,
+tokens, cost and timings. DBpedia resource names and Wikidata IDs appear
+alongside their URIs. Formatting makes no additional requests.
+Use `--json` for raw JSON or `--text` for readable output. Redirecting or
+piping output defaults to JSON. These options apply to live results only.
+
+The JSON output includes the question, graph, model, extracted query, token
+usage, cost in credits and timings in seconds. Inspect `result.results.bindings`
+for the returned rows. An empty list means no matches. Missing usage or cost
+is `null`. Invalid model output stops before the endpoint call. There are no
+automatic retries. To generate a query without executing it, use
+`python cli.py --graph dbpedia "What is the capital of Germany?"`.
+
+## Interactive terminal
+
+Start a session with the same setup as [ask](#ask-a-question).
+
+```bash
+python cli.py chat --graph dbpedia
+```
+
+Ask one complete question per line. The selected graph stays active until
+you switch it. Each question uses the same pipeline as `ask` and may incur
+model charges. Previous turns are not sent to the model. A failed question
+does not end the session or trigger a retry.
+
+- `/help` lists commands.
+- `/graph` shows the current graph and available choices.
+- `/graph wikidata` switches graphs for the session without editing the config.
+- `/exit`, Ctrl+D or Ctrl+C ends the session.
+
+Commands and blank lines never call a model. Use
+`python cli.py chat --graph dbpedia --dry-run` to preview prompts and
+switch graphs without an API key or network access.
+
+## Run a SPARQL query
+
+Use the Python environment and Rust extension from the [evaluation setup](#evaluate-sparql).
+The standalone executor needs neither the AKSW client nor an OpenRouter key.
+Pass a complete SELECT query with full IRIs or explicit PREFIX declarations.
+The following examples ask both graphs for the capital of Germany.
+
+```bash
+python cli.py query --graph dbpedia 'SELECT ?capital WHERE { <http://dbpedia.org/resource/Germany> <http://dbpedia.org/ontology/capital> ?capital } LIMIT 1'
+python cli.py query --graph wikidata 'SELECT ?capital WHERE { <http://www.wikidata.org/entity/Q183> <http://www.wikidata.org/prop/direct/P36> ?capital } LIMIT 1'
+```
+
+Add `--dry-run` to validate the query and display the configured endpoint
+without sending it. The executor shares the evaluation checks and rejects
+SERVICE, FROM and non-SELECT queries before connecting.
+
+The command sends a GET request with a 60-second socket timeout and prints
+SPARQL Results JSON. Look for Berlin or Q64 in
+`results.bindings[0].capital.value`. An empty `bindings` array is valid.
+Endpoint failures exit with code 1. Invalid input exits with code 2.
+Use LIMIT for exploratory queries to keep the result small.
+
 ## Evaluate SPARQL
 
 Evaluation uses a Rust extension to extract SPARQL from generated or saved

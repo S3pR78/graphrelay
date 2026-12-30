@@ -15,11 +15,9 @@ from http.client import HTTPException
 from pathlib import Path
 
 import yaml
-from graphrelay_core import extract_query, validate_query
-from pyparsing import ParseBaseException, ParseResults
-from rdflib.plugins.sparql.parser import parseQuery
-from rdflib.plugins.sparql.parserutils import CompValue
+from graphrelay_core import extract_query
 
+from executor import check_query
 from report import build_reports
 
 
@@ -31,32 +29,6 @@ def measure(times, stage):
         yield
     finally:
         times[f"{stage}_seconds"] = round(time.monotonic() - start, 6)
-
-
-def check_query(text):
-    """Only send read-only queries without external datasets or federation."""
-    if not isinstance(text, str) or not text.strip():
-        raise ValueError("Expected a non-empty SPARQL query.")
-    validate_query(text)
-    # Keep the existing AST checks for query type, datasets and federation.
-    try:
-        tree = parseQuery(text)
-    except (ParseBaseException, RecursionError, IndexError) as error:
-        raise ValueError("Invalid SPARQL syntax.") from error
-    if tree[1].name != "SelectQuery":
-        raise ValueError("Expected a SELECT query.")
-
-    def check(node):
-        if isinstance(node, CompValue):
-            if node.name in {"ServiceGraphPattern", "DatasetClause"}:
-                raise ValueError("SERVICE and FROM are not allowed.")
-            for child in node.values():
-                check(child)
-        elif isinstance(node, (ParseResults, list, tuple)):
-            for child in node:
-                check(child)
-
-    check(tree)
 
 
 def load_benchmark(args, config, root):

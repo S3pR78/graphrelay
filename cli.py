@@ -108,7 +108,7 @@ def ask_openrouter(prompt: str, model: str, api_key: str) -> ModelResponse:
     return ModelResponse(answer, token_usage(data), cost)
 
 
-def graph_prompt(graphs: dict, name: str, question: str) -> tuple[str, str]:
+def graph_endpoint(graphs: dict, name: str) -> str:
     if not isinstance(graphs, dict) or name not in graphs:
         raise ValueError(f"Unknown graph '{name}'. Check [graphs] in config.toml.")
 
@@ -130,7 +130,12 @@ def graph_prompt(graphs: dict, name: str, question: str) -> tuple[str, str]:
     except ValueError:
         raise ValueError(f"config.toml: invalid endpoint for '{name}'.") from None
 
-    prefixes = graph.get("prefixes")
+    return endpoint
+
+
+def graph_prompt(graphs: dict, name: str, question: str) -> tuple[str, str]:
+    endpoint = graph_endpoint(graphs, name)
+    prefixes = graphs[name].get("prefixes")
     if not isinstance(prefixes, dict) or not prefixes:
         raise ValueError(f"config.toml: missing prefixes for '{name}'.")
     declarations = []
@@ -170,8 +175,45 @@ def main() -> None:
         report.main(sys.argv[2:], compare_runs=sys.argv[1] == "compare")
         return
 
+    chatting = sys.argv[1:2] == ["chat"]
+    asking = sys.argv[1:2] == ["ask"]
     evaluating = sys.argv[1:2] == ["evaluate"]
-    if evaluating:
+    querying = len(sys.argv) > 2 and sys.argv[1] == "query"
+    if chatting:
+        parser = argparse.ArgumentParser(
+            prog="cli.py chat",
+            description="Ask independent questions in a terminal session.",
+        )
+        parser.add_argument(
+            "--graph", required=True, help="Initial graph from config.toml."
+        )
+    elif asking:
+        parser = argparse.ArgumentParser(
+            prog="cli.py ask",
+            description="Generate and execute a SELECT query for one question.",
+        )
+        parser.add_argument("--graph", required=True)
+        parser.add_argument("prompt", metavar="question")
+        output = parser.add_mutually_exclusive_group()
+        output.add_argument(
+            "--json", action="store_true", help="Print JSON even in a terminal."
+        )
+        output.add_argument(
+            "--text",
+            action="store_true",
+            help="Print readable text even when redirected.",
+        )
+    elif querying:
+        parser = argparse.ArgumentParser(
+            prog="cli.py query",
+            description="Run a SPARQL SELECT query without a model.",
+        )
+        parser.add_argument("--graph", required=True)
+        parser.add_argument(
+            "sparql",
+            help="Complete SELECT query including required PREFIX declarations.",
+        )
+    elif evaluating:
         parser = argparse.ArgumentParser(
             prog=f"{Path(sys.argv[0]).name} evaluate",
             description="Evaluate a benchmark against a configured SPARQL endpoint.",
@@ -192,16 +234,20 @@ def main() -> None:
     else:
         parser = argparse.ArgumentParser(
             description="Send a prompt to OpenRouter.",
-            epilog="For benchmark runs, see 'python cli.py evaluate --help'. List saved runs with 'python cli.py experiments list'.",
+            epilog="For questions, see 'python cli.py ask --help' or 'python cli.py chat --help'. For SPARQL, see 'python cli.py query --help'. For benchmark runs, see 'python cli.py evaluate --help'. List saved runs with 'python cli.py experiments list'.",
         )
         parser.add_argument("prompt", help="The prompt to send.")
         parser.add_argument(
             "--graph", help="Generate SPARQL for a graph configured in config.toml."
         )
     parser.add_argument(
-        "--dry-run", action="store_true", help="Show the settings and prompt locally."
+        "--dry-run",
+        action="store_true",
+        help="Check inputs locally without sending requests.",
     )
-    args = parser.parse_args(sys.argv[2:] if evaluating else sys.argv[1:])
+    args = parser.parse_args(
+        sys.argv[2:] if chatting or asking or evaluating or querying else sys.argv[1:]
+    )
 
     config_path = Path(__file__).with_name("config.toml")
     try:
@@ -209,6 +255,25 @@ def main() -> None:
             config = tomllib.load(file)
     except (OSError, ValueError) as error:
         parser.error(f"Cannot read config.toml: {error}")
+
+    if querying:
+        try:
+            endpoint = graph_endpoint(config.get("graphs"), args.graph)
+            from executor import check_query, execute_query
+
+            if args.dry_run:
+                check_query(args.sparql)
+                print(f"Graph: {args.graph}\nEndpoint: {endpoint}\n{args.sparql}")
+            else:
+                result = execute_query(endpoint, args.sparql)
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+        except ImportError as error:
+            parser.error(f"Missing SPARQL dependency ({error.name}). See README setup.")
+        except ValueError as error:
+            parser.error(str(error))
+        except RuntimeError as error:
+            parser.exit(1, f"{error}\n")
+        return
 
     for key in ("provider", "model"):
         value = config.get(key)
@@ -223,7 +288,31 @@ def main() -> None:
             return None, question
         return graph_prompt(config.get("graphs", {}), args.graph, question)
 
+    def answer_question(graph, question):
+        from pipeline import ask
+
+        result = ask(
+            question,
+            make_prompt=lambda text: graph_prompt(config.get("graphs"), graph, text),
+            generate=lambda prompt: ask_openrouter(
+                prompt, config["model"], read_api_key(parser)
+            ),
+        )
+        return {"graph": graph, "model": config["model"], **result}
+
     try:
+        if chatting:
+            from terminal import chat
+
+            graphs = config.get("graphs")
+            graph_prompt(graphs, args.graph, "")
+            if not args.dry_run:
+                read_api_key(parser)
+            chat(
+                args.graph, graphs, graph_prompt, answer_question, dry_run=args.dry_run
+            )
+            return
+
         if evaluating:
             from evaluation import evaluate
 
@@ -236,6 +325,19 @@ def main() -> None:
                 lambda prompt: ask_openrouter(prompt, config["model"], key),
             )
             return
+
+        if asking:
+            if not args.prompt.strip():
+                parser.error("Expected a non-empty question.")
+            if not args.dry_run:
+                data = answer_question(args.graph, args.prompt)
+                if args.text or (not args.json and sys.stdout.isatty()):
+                    from terminal import format_answer
+
+                    print(format_answer(data))
+                else:
+                    print(json.dumps(data, indent=2, ensure_ascii=False))
+                return
 
         endpoint, prompt = make_prompt(args.prompt)
         if args.dry_run:
@@ -250,7 +352,7 @@ def main() -> None:
     except ImportError as error:
         if error.name == "graphrelay_core":
             parser.error(
-                "Build or update graphrelay_core for evaluation. "
+                "Build or update graphrelay_core for SPARQL. "
                 "See 'Evaluate SPARQL' in the README."
             )
         if isinstance(error, ModuleNotFoundError):
