@@ -228,3 +228,78 @@ def test_ask_input_errors(connection, monkeypatch, capsys, graph, question, erro
     assert exc.value.code == 2
     assert error in capsys.readouterr().err
     assert not connection.calls
+
+
+@pytest.mark.parametrize(
+    "tty, flags, as_json",
+    [(True, [], False), (True, ["--json"], True), (False, ["--text"], False)],
+)
+def test_ask_display(connection, monkeypatch, capsys, tty, flags, as_json):
+    connection.body = json.dumps(
+        {
+            "head": {"vars": ["capital"]},
+            "results": {
+                "bindings": [
+                    {
+                        "capital": {
+                            "type": "uri",
+                            "value": "http://dbpedia.org/resource/Berlin",
+                        }
+                    }
+                ]
+            },
+        }
+    ).encode()
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: tty)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    monkeypatch.setattr(
+        cli,
+        "ask_openrouter",
+        lambda *_: cli.ModelResponse(
+            QUERY,
+            {"prompt_tokens": 67, "completion_tokens": 47, "total_tokens": 114},
+            0,
+        ),
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["cli.py", "ask", "--graph", "dbpedia", *flags, "Question"]
+    )
+    cli.main()
+    out = capsys.readouterr().out
+    assert len(connection.calls) == 1
+    if as_json:
+        assert json.loads(out)["cost_credits"] == 0
+    else:
+        assert "capital: Berlin  (http://dbpedia.org/resource/Berlin)" in out
+        assert out.index("Berlin") < out.index("SPARQL")
+        assert "Tokens: 114 (67 in, 47 out)" in out
+        assert "Cost: 0 credits" in out
+
+
+def test_readable_empty_and_multiple_rows():
+    from terminal import format_answer
+
+    data = dict(
+        question="Question",
+        graph="wikidata",
+        model="demo",
+        query=QUERY,
+        result={"head": {"vars": ["city", "name"]}, "results": {"bindings": []}},
+        cost_credits=None,
+        usage=None,
+        timings=dict(
+            total_seconds=1,
+            generation_seconds=0.5,
+            validation_seconds=0.1,
+            endpoint_seconds=0.4,
+        ),
+    )
+    text = format_answer(data)
+    assert "No results." in text and "Cost: n/a" in text
+    data["result"]["results"]["bindings"] = [
+        {"city": {"type": "uri", "value": "http://www.wikidata.org/entity/Q64"}},
+        {"name": {"type": "literal", "value": "Köln\x1b[31m"}},
+    ]
+    text = format_answer(data)
+    assert "Result 2 of 2" in text and "city: Q64" in text and "name: —" in text
+    assert "Köln" in text and "\x1b" not in text

@@ -185,6 +185,15 @@ def main() -> None:
         )
         parser.add_argument("--graph", required=True)
         parser.add_argument("prompt", metavar="question")
+        output = parser.add_mutually_exclusive_group()
+        output.add_argument(
+            "--json", action="store_true", help="Print JSON even in a terminal."
+        )
+        output.add_argument(
+            "--text",
+            action="store_true",
+            help="Print readable text even when redirected.",
+        )
     elif querying:
         parser = argparse.ArgumentParser(
             prog="cli.py query",
@@ -297,13 +306,13 @@ def main() -> None:
                         prompt, config["model"], read_api_key(parser)
                     ),
                 )
-                print(
-                    json.dumps(
-                        {"graph": args.graph, "model": config["model"], **result},
-                        indent=2,
-                        ensure_ascii=False,
-                    )
-                )
+                data = {"graph": args.graph, "model": config["model"], **result}
+                if args.text or (not args.json and sys.stdout.isatty()):
+                    from terminal import format_answer
+
+                    print(format_answer(data))
+                else:
+                    print(json.dumps(data, indent=2, ensure_ascii=False))
                 return
 
         endpoint, prompt = make_prompt(args.prompt)

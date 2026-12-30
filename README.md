@@ -86,6 +86,12 @@ python cli.py ask --graph dbpedia "What is the capital of Germany?"
 python cli.py ask --graph wikidata "What is the capital of Germany?"
 ```
 
+In a terminal, `ask` shows the answer first, followed by the SPARQL query,
+tokens, cost and timings. DBpedia resource names and Wikidata IDs appear
+alongside their URIs. Formatting makes no additional requests.
+Use `--json` for raw JSON or `--text` for readable output. Redirecting or
+piping output defaults to JSON. These options apply to live results only.
+
 The JSON output includes the question, graph, model, extracted query, token
 usage, cost in credits and timings in seconds. Inspect `result.results.bindings`
 for the returned rows. An empty list means no matches. Missing usage or cost
