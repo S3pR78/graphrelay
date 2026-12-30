@@ -45,6 +45,34 @@ class Summary:
         return self.hits / self.run["question_count"]
 
 
+def error_category(error):
+    """Classify saved diagnostics without executing the query again."""
+    stage, message = error["stage"], error["error"]
+    if stage == "validation":
+        if "undeclared prefix" in message:
+            return "UNDEFINED_PREFIX"
+        if message.startswith(
+            ("Invalid SPARQL syntax", "Invalid SPARQL: syntax error")
+        ):
+            return "SYNTAX_ERROR"
+        if message in ("SERVICE and FROM are not allowed.", "Expected a SELECT query."):
+            return "FORBIDDEN_OPERATION"
+        return "VALIDATION_ERROR"
+    if stage == "extraction":
+        return "EXTRACTION_ERROR"
+    if stage in ("generation", "reference", "prediction"):
+        if "HTTP 429" in message:
+            return "RATE_LIMIT"
+        if message == "TimeoutError" or "timed out" in message:
+            return "TIMEOUT"
+        if stage == "generation":
+            return "GENERATION_ERROR"
+        if "HTTP " in message:
+            return "ENDPOINT_ERROR"
+        return "EXECUTION_ERROR"
+    return "UNKNOWN_ERROR"
+
+
 def section(folder, *, details=True):
     run = read(folder, "run")
     source = folder
@@ -82,6 +110,7 @@ def section(folder, *, details=True):
         if scores.keys() != predictions.keys() | {"average"}:
             raise ValueError(f"Inconsistent metric IDs in {folder}")
 
+    issues = {}
     hits = empty = 0
     rows = []
     counts = []
@@ -90,19 +119,26 @@ def section(folder, *, details=True):
         counts.append(tokens)
         if key in errors:
             error = errors[key]
+            category = error_category(error)
             outcome = f"{error['stage']} — {error['error']}"
         elif not refs[key]:
             outcome = "Empty reference"
+            category = "EMPTY_REFERENCE"
         elif not predictions[key]:
             outcome = "Empty prediction"
+            category = "EMPTY_RESULT"
             empty += 1
         elif set(predictions[key]) == set(refs[key]):
             outcome = "Hit"
+            category = None
             hits += 1
         else:
             outcome = "Mismatch"
+            category = "RESULT_MISMATCH"
         if not details:
             continue
+        if category:
+            issues.setdefault(category, []).append(key)
         f1 = f"{scores[key]['set_F']:.3f}" if key in scores else "n/a"
         rows.append("| " + " | ".join(map(cell, [key, outcome, f1, *tokens])) + " |")
 
@@ -154,6 +190,20 @@ def section(folder, *, details=True):
             *rows,
         ]
     )
+    if issues:
+        lines.extend(
+            [
+                "",
+                "### Error analysis",
+                "",
+                "| Category | Count | Question IDs |",
+                "| --- | ---: | --- |",
+            ]
+        )
+        for name, ids in sorted(
+            issues.items(), key=lambda pair: (-len(pair[1]), pair[0])
+        ):
+            lines.append(f"| {name} | {len(ids)} | {', '.join(map(cell, ids))} |")
     return "\n".join(lines), summary
 
 

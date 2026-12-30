@@ -173,6 +173,24 @@ hit rate. Precision, recall and F1 use the saved AKSW scores for executed
 pairs. Missing token counts appear as `n/a`, including totals with incomplete
 coverage. Each row shows the question ID, outcome, F1 and token counts.
 
+### Error analysis
+
+Each graph with missed questions gets a table of categories, counts and
+question IDs. Each miss appears once. The question rows retain the original
+stage and message. Rebuild older reports with the same offline `report` command.
+
+- `EMPTY_RESULT` means a nonempty reference and an empty prediction.
+  `EMPTY_REFERENCE` flags a reference that needs review. `RESULT_MISMATCH`
+  means two different nonempty answer sets.
+- Validation distinguishes syntax errors, undeclared prefixes and forbidden
+  operations. Other validation failures remain `VALIDATION_ERROR`.
+- Rate limits and timeouts are separate from other generation or execution
+  failures. An endpoint HTTP error is distinct from a valid empty result.
+
+Categories describe observed outcomes. They cannot establish why a valid
+query returned the wrong answers. Run-level scoring failures are reported
+separately and do not change the question counts.
+
 ## Experiment history
 
 ```bash

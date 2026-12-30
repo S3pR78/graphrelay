@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from report import compare, read, report
+from report import compare, error_category, read, report
 
 CLI = Path(__file__).resolve().parents[1] / "cli.py"
 
@@ -101,6 +101,9 @@ def test_offline_cli_combines_retry_and_second_graph(run, tmp_path):
     assert "Mismatch" in result.stdout
     assert "HTTP 429" in result.stdout
     assert "HTTP 502" not in result.stdout
+    assert "| RESULT_MISMATCH | 1 | two |" in result.stdout
+    assert "| RATE_LIMIT | 1 | three |" in result.stdout
+    assert "ENDPOINT_ERROR" not in result.stdout
     assert "n/a / n/a / n/a" in result.stdout
     comparison = compare([run, retry])
     assert "original/retry (retry)" in comparison
@@ -227,3 +230,43 @@ def test_history_keeps_retry_after_parent_and_warns_on_broken_run(run, tmp_path)
         "3.000 | sample/dbpedia/runs/original |"
     ) < result.stdout.index("5.000 | sample/dbpedia/runs/original/retry-one (retry)")
     assert len(result.stdout.splitlines()) == 4
+
+
+@pytest.mark.parametrize(
+    ("stage", "message", "expected"),
+    [
+        ("validation", "Invalid SPARQL syntax.", "SYNTAX_ERROR"),
+        ("validation", "Invalid SPARQL: syntax error (1:12).", "SYNTAX_ERROR"),
+        ("validation", "Invalid SPARQL: undeclared prefix (1:12).", "UNDEFINED_PREFIX"),
+        ("validation", "SERVICE and FROM are not allowed.", "FORBIDDEN_OPERATION"),
+        ("validation", "Expected a SELECT query.", "FORBIDDEN_OPERATION"),
+        ("validation", "Invalid input.", "VALIDATION_ERROR"),
+        ("extraction", "Multiple blocks.", "EXTRACTION_ERROR"),
+        ("generation", "OpenRouter request failed (HTTP 401).", "GENERATION_ERROR"),
+        ("generation", "TimeoutError", "TIMEOUT"),
+        ("reference", "text2sparql query timed out.", "TIMEOUT"),
+        ("prediction", "text2sparql query failed (HTTP 502).", "ENDPOINT_ERROR"),
+        ("prediction", "text2sparql query failed (HTTP 429).", "RATE_LIMIT"),
+        ("reference", "KeyError", "EXECUTION_ERROR"),
+        ("other", "Unknown", "UNKNOWN_ERROR"),
+    ],
+)
+def test_error_category(stage, message, expected):
+    assert error_category({"stage": stage, "error": message}) == expected
+
+
+def test_error_analysis_counts_each_miss_once(run):
+    assert "| ENDPOINT_ERROR | 1 | two |" in report([run])
+    save(run, "errors", {})
+    scores = read(run, "metrics")
+    save(run, "metrics", dict(scores, two=scores["one"]))
+    answers = {"one": {"Berlin": 1}, "two": {"Paris": 1}}
+    save(run, "reference", answers)
+    save(run, "predicted", answers)
+    assert "### Error analysis" not in report([run])
+    save(run, "predicted", {"one": {}, "two": {}})
+    assert "| EMPTY_RESULT | 2 | one, two |" in report([run])
+    save(run, "reference", {"one": {}, "two": {"Paris": 1}})
+    result = report([run])
+    assert "| EMPTY_REFERENCE | 1 | one |" in result
+    assert "| EMPTY_RESULT | 1 | two |" in result
