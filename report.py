@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,7 +45,7 @@ class Summary:
         return self.hits / self.run["question_count"]
 
 
-def section(folder):
+def section(folder, *, details=True):
     run = read(folder, "run")
     source = folder
     retry = 0
@@ -100,10 +101,26 @@ def section(folder):
             hits += 1
         else:
             outcome = "Mismatch"
+        if not details:
+            continue
         f1 = f"{scores[key]['set_F']:.3f}" if key in scores else "n/a"
         rows.append("| " + " | ".join(map(cell, [key, outcome, f1, *tokens])) + " |")
 
     seconds = run["total_seconds"] + retry
+    totals = [sum(col) if None not in col else None for col in zip(*counts)]
+    summary = Summary(
+        run,
+        source.resolve(),
+        folder.resolve(),
+        hits,
+        len(scores) - 1 if scores else 0,
+        scores["average"]["set_F"] if scores else None,
+        totals[-1],
+        seconds,
+    )
+    if not details:
+        return "", summary
+
     timing = f"{seconds:.3f} s"
     if retry:
         timing += f" ({run['total_seconds']:.3f} s original + {retry:.3f} s retry)"
@@ -126,7 +143,6 @@ def section(folder):
             "Scores unavailable. "
             + cell(run.get("scoring_error", "No completed pairs."))
         )
-    totals = [sum(col) if None not in col else None for col in zip(*counts)]
     lines.extend(
         [
             "",
@@ -138,16 +154,7 @@ def section(folder):
             *rows,
         ]
     )
-    return "\n".join(lines), Summary(
-        run,
-        source.resolve(),
-        folder.resolve(),
-        hits,
-        len(scores) - 1 if scores else 0,
-        scores["average"]["set_F"] if scores else None,
-        totals[-1],
-        seconds,
-    )
+    return "\n".join(lines), summary
 
 
 def report(folders):
@@ -241,7 +248,7 @@ def compare(folders):
     groups = {}
     seen = set()
     for folder in folders:
-        _, summary = section(folder)
+        _, summary = section(folder, details=False)
         if summary.snapshot in seen:
             raise ValueError(f"Duplicate snapshot: {folder}")
         seen.add(summary.snapshot)
@@ -279,3 +286,62 @@ def main(args, *, compare_runs=False):
         print(render(options.runs), end="")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         parser.error(f"Cannot read evaluation: {error}")
+
+
+def experiments(args):
+    parser = argparse.ArgumentParser(
+        prog="cli.py experiments", description="List local evaluation runs offline."
+    )
+    parser.add_argument("action", choices=["list"])
+    parser.add_argument(
+        "--results-dir",
+        type=Path,
+        default=Path(__file__).with_name("results"),
+        help="Results directory (default: results next to cli.py)",
+    )
+    root = parser.parse_args(args).results_dir
+    if root.exists() and not root.is_dir():
+        parser.error(f"Not a directory: {root}")
+
+    rows = []
+    for path in sorted(root.glob("*/*/runs/*/**/run.json")):
+        folder = path.parent
+        relative = folder.relative_to(root)
+        try:
+            _, item = section(folder, details=False)
+            run = item.run
+            started = str(run.get("started_utc") or "")
+            count = run["question_count"]
+            retry = item.source != item.snapshot
+            row = [
+                started[:19].replace("T", " ") or None,
+                run["graph"],
+                f"{run['benchmark']}/{run['split']}/{run['language']}",
+                run["model"] or "saved answers",
+                f"{item.hits}/{count} ({item.rate:.1%})",
+                f"{item.scored}/{count}",
+                f"{item.f1:.3f}" if item.f1 is not None else None,
+                item.tokens,
+                f"{item.seconds:.3f}",
+                f"{relative} (retry)" if retry else relative,
+            ]
+            rows.append(
+                (
+                    started,
+                    str(item.source),
+                    not retry,
+                    "| " + " | ".join(map(cell, row)) + " |",
+                )
+            )
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            print(f"Skipping {relative}: {error}", file=sys.stderr)
+
+    if not rows:
+        print(f"No readable experiments found in {root}.")
+        return
+    print(
+        "| Started (UTC) | Graph | Benchmark/split/lang | Model | Hit rate | Scored | F1 | Tokens | Time (s) | Run |"
+    )
+    print("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |")
+    for *_, row in sorted(rows, key=lambda entry: entry[:3], reverse=True):
+        print(row)

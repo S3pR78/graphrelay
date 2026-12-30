@@ -174,3 +174,56 @@ def test_compare_groups_by_graph(run, tmp_path):
     result = compare([run, other, db, wd])
     assert result.count("(baseline)") == 2
     assert "## dbpedia" in result and "## wikidata" in result
+
+
+def history(cli, *args):
+    return subprocess.run(
+        [sys.executable, "-B", cli, "experiments", "list", *args],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={},
+    )
+
+
+def test_history_discovers_new_runs_without_config_or_index(run, tmp_path):
+    cli = tmp_path / "cli.py"
+    shutil.copy(CLI, cli)
+    shutil.copy(CLI.with_name("report.py"), tmp_path)
+    root = tmp_path / "results"
+    assert "No readable experiments" in history(cli).stdout
+    assert not root.exists()
+    runs = root / "sample/dbpedia/runs"
+    old = shutil.copytree(run, runs / "z-old")
+    save(old, "run", dict(read(old, "run"), started_utc="2026-01-01T10:00:00+00:00"))
+    assert "z-old" in history(cli).stdout
+    new = shutil.copytree(run, runs / "a-new")
+    save(new, "run", dict(read(new, "run"), started_utc="2026-01-02T10:00:00+00:00"))
+    save(
+        new,
+        "responses",
+        {key: {"usage": {"total_tokens": 15}} for key in ["one", "two"]},
+    )
+    output = history(cli).stdout
+    assert output.index("a-new") < output.index("z-old")
+    assert (
+        "dbpedia | sample/test/de | demo | 1/2 (50.0%) | 1/2 | 1.000 | 30 | 3.000"
+        in output
+    )
+    assert "1.000 | n/a | 3.000" in output
+
+
+def test_history_keeps_retry_after_parent_and_warns_on_broken_run(run, tmp_path):
+    runs = tmp_path / "sample/dbpedia/runs"
+    original = shutil.copytree(run, runs / "original")
+    retry = shutil.copytree(run, original / "retry-one")
+    save(retry, "run", dict(read(run, "run"), source="original", retry_seconds=2))
+    broken = runs / "broken"
+    broken.mkdir()
+    (broken / "run.json").write_text("{")
+    result = history(CLI, "--results-dir", tmp_path)
+    assert "Skipping sample/dbpedia/runs/broken" in result.stderr
+    assert result.stdout.index(
+        "3.000 | sample/dbpedia/runs/original |"
+    ) < result.stdout.index("5.000 | sample/dbpedia/runs/original/retry-one (retry)")
+    assert len(result.stdout.splitlines()) == 4

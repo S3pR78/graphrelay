@@ -173,6 +173,20 @@ hit rate. Precision, recall and F1 use the saved AKSW scores for executed
 pairs. Missing token counts appear as `n/a`, including totals with incomplete
 coverage. Each row shows the question ID, outcome, F1 and token counts.
 
+## Experiment history
+
+```bash
+python cli.py experiments list
+python cli.py experiments list --results-dir /path/to/another/checkout/results
+```
+
+The command scans `results/<benchmark>/<graph>/runs/` next to the CLI on each
+invocation. It reads saved JSON offline, without an index or API key. Newest
+runs appear first. Retry snapshots follow their original run and include its
+runtime. The last column is relative to the selected results directory.
+Unreadable runs produce warnings on stderr. Missing F1 or token totals
+appear as `n/a`. Saved answers exclude model generation time.
+
 ## Compare experiments offline
 
 Pass two or more saved directories per graph in the order you want to compare
