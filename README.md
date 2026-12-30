@@ -67,6 +67,28 @@ model = "recursive/flint-v1.1:free"
 Repeat the dry run to confirm the new model ID, then send the same prompt.
 If you see HTTP 429, wait for the suggested retry interval, if provided.
 
+## Run a SPARQL query
+
+Use the Python environment and Rust extension from the [evaluation setup](#evaluate-sparql).
+The standalone executor needs neither the AKSW client nor an OpenRouter key.
+Pass a complete SELECT query with full IRIs or explicit PREFIX declarations.
+The following examples ask both graphs for the capital of Germany.
+
+```bash
+python cli.py query --graph dbpedia 'SELECT ?capital WHERE { <http://dbpedia.org/resource/Germany> <http://dbpedia.org/ontology/capital> ?capital } LIMIT 1'
+python cli.py query --graph wikidata 'SELECT ?capital WHERE { <http://www.wikidata.org/entity/Q183> <http://www.wikidata.org/prop/direct/P36> ?capital } LIMIT 1'
+```
+
+Add `--dry-run` to validate the query and display the configured endpoint
+without sending it. The executor shares the evaluation checks and rejects
+SERVICE, FROM and non-SELECT queries before connecting.
+
+The command sends a GET request with a 60-second socket timeout and prints
+SPARQL Results JSON. Look for Berlin or Q64 in
+`results.bindings[0].capital.value`. An empty `bindings` array is valid.
+Endpoint failures exit with code 1. Invalid input exits with code 2.
+Use LIMIT for exploratory queries to keep the result small.
+
 ## Evaluate SPARQL
 
 Evaluation uses a Rust extension to extract SPARQL from generated or saved

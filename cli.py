@@ -108,7 +108,7 @@ def ask_openrouter(prompt: str, model: str, api_key: str) -> ModelResponse:
     return ModelResponse(answer, token_usage(data), cost)
 
 
-def graph_prompt(graphs: dict, name: str, question: str) -> tuple[str, str]:
+def graph_endpoint(graphs: dict, name: str) -> str:
     if not isinstance(graphs, dict) or name not in graphs:
         raise ValueError(f"Unknown graph '{name}'. Check [graphs] in config.toml.")
 
@@ -130,7 +130,12 @@ def graph_prompt(graphs: dict, name: str, question: str) -> tuple[str, str]:
     except ValueError:
         raise ValueError(f"config.toml: invalid endpoint for '{name}'.") from None
 
-    prefixes = graph.get("prefixes")
+    return endpoint
+
+
+def graph_prompt(graphs: dict, name: str, question: str) -> tuple[str, str]:
+    endpoint = graph_endpoint(graphs, name)
+    prefixes = graphs[name].get("prefixes")
     if not isinstance(prefixes, dict) or not prefixes:
         raise ValueError(f"config.toml: missing prefixes for '{name}'.")
     declarations = []
@@ -171,7 +176,18 @@ def main() -> None:
         return
 
     evaluating = sys.argv[1:2] == ["evaluate"]
-    if evaluating:
+    querying = len(sys.argv) > 2 and sys.argv[1] == "query"
+    if querying:
+        parser = argparse.ArgumentParser(
+            prog="cli.py query",
+            description="Run a SPARQL SELECT query without a model.",
+        )
+        parser.add_argument("--graph", required=True)
+        parser.add_argument(
+            "sparql",
+            help="Complete SELECT query including required PREFIX declarations.",
+        )
+    elif evaluating:
         parser = argparse.ArgumentParser(
             prog=f"{Path(sys.argv[0]).name} evaluate",
             description="Evaluate a benchmark against a configured SPARQL endpoint.",
@@ -192,16 +208,18 @@ def main() -> None:
     else:
         parser = argparse.ArgumentParser(
             description="Send a prompt to OpenRouter.",
-            epilog="For benchmark runs, see 'python cli.py evaluate --help'. List saved runs with 'python cli.py experiments list'.",
+            epilog="For SPARQL, see 'python cli.py query --help'. For benchmark runs, see 'python cli.py evaluate --help'. List saved runs with 'python cli.py experiments list'.",
         )
         parser.add_argument("prompt", help="The prompt to send.")
         parser.add_argument(
             "--graph", help="Generate SPARQL for a graph configured in config.toml."
         )
     parser.add_argument(
-        "--dry-run", action="store_true", help="Show the settings and prompt locally."
+        "--dry-run",
+        action="store_true",
+        help="Check inputs locally without sending requests.",
     )
-    args = parser.parse_args(sys.argv[2:] if evaluating else sys.argv[1:])
+    args = parser.parse_args(sys.argv[2:] if evaluating or querying else sys.argv[1:])
 
     config_path = Path(__file__).with_name("config.toml")
     try:
@@ -209,6 +227,25 @@ def main() -> None:
             config = tomllib.load(file)
     except (OSError, ValueError) as error:
         parser.error(f"Cannot read config.toml: {error}")
+
+    if querying:
+        try:
+            endpoint = graph_endpoint(config.get("graphs"), args.graph)
+            from executor import check_query, execute_query
+
+            if args.dry_run:
+                check_query(args.sparql)
+                print(f"Graph: {args.graph}\nEndpoint: {endpoint}\n{args.sparql}")
+            else:
+                result = execute_query(endpoint, args.sparql)
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+        except ImportError as error:
+            parser.error(f"Missing SPARQL dependency ({error.name}). See README setup.")
+        except ValueError as error:
+            parser.error(str(error))
+        except RuntimeError as error:
+            parser.exit(1, f"{error}\n")
+        return
 
     for key in ("provider", "model"):
         value = config.get(key)
