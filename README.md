@@ -173,6 +173,25 @@ hit rate. Precision, recall and F1 use the saved AKSW scores for executed
 pairs. Missing token counts appear as `n/a`, including totals with incomplete
 coverage. Each row shows the question ID, outcome, F1 and token counts.
 
+### Model cost and timings
+
+Each question has a row in `report.md`. The matching `responses.json` entry
+stores `cost_credits` from [OpenRouter usage.cost](https://openrouter.ai/docs/cookbook/administration/usage-accounting).
+A saved answer incurs zero new model credits. Missing costs are unknown,
+even if token counts are available. The total requires costs for every question.
+
+In `run.json`, `timings[question_id]` stores elapsed seconds for each attempted
+stage, including failures. Skipped stages are absent and appear as `n/a`.
+
+- `generation_seconds` measures the model request including network time.
+- `validation_seconds` covers syntax and safety checks after extraction.
+- `reference_seconds` and `prediction_seconds` measure the two AKSW calls,
+  including client startup, network time and response parsing.
+- `endpoint_seconds` sums attempted calls, even if the first call failed.
+
+Older runs retain their recorded values. A retry snapshot shows original
+per-question timings because only the total retry duration is available.
+
 ### Error analysis
 
 Each evaluation also writes `error_analysis.json` next to `report.md`.
