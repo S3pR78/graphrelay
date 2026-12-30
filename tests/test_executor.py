@@ -303,3 +303,79 @@ def test_readable_empty_and_multiple_rows():
     text = format_answer(data)
     assert "Result 2 of 2" in text and "city: Q64" in text and "name: —" in text
     assert "Köln" in text and "\x1b" not in text
+
+
+def test_chat_switches_graphs_and_recovers(connection, monkeypatch, capsys):
+    prompts = []
+
+    def generate(prompt, model, key):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            raise RuntimeError("HTTP 429")
+        return cli.ModelResponse(QUERY)
+
+    lines = iter(
+        [
+            "",
+            "/help",
+            "/graph",
+            "/oops",
+            "First",
+            "/graph missing",
+            "Second",
+            "/graph wikidata",
+            "Third",
+            "/exit",
+        ]
+    )
+    monkeypatch.setattr("builtins.input", lambda _: next(lines))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    monkeypatch.setattr(cli, "ask_openrouter", generate)
+    monkeypatch.setattr(sys, "argv", ["cli.py", "chat", "--graph", "dbpedia"])
+    cli.main()
+    output = capsys.readouterr()
+    assert "HTTP 429" in output.err and "Unknown graph" in output.err
+    assert "Unknown command" in output.err
+    assert "Current: dbpedia" in output.out and "Switched to wikidata" in output.out
+    assert output.out.count("Köln & Bonn") == 4
+    assert len(prompts) == 3
+    assert "First" not in prompts[1] and "Second" not in prompts[2]
+    assert [call[0] for call in connection.calls] == [
+        "dbpedia.org",
+        "query.wikidata.org",
+    ]
+
+
+@pytest.mark.parametrize("stop", [EOFError, KeyboardInterrupt])
+def test_chat_dry_run_and_exit(connection, monkeypatch, capsys, stop):
+    lines = iter(["First", "/graph wikidata", "Second"])
+
+    def read(_):
+        line = next(lines, None)
+        if line is None:
+            raise stop
+        return line
+
+    monkeypatch.setattr("builtins.input", read)
+    monkeypatch.setattr(
+        sys, "argv", ["cli.py", "chat", "--graph", "dbpedia", "--dry-run"]
+    )
+    cli.main()
+    output = capsys.readouterr()
+    assert (
+        "https://dbpedia.org/sparql" in output.out and "Question: First" in output.out
+    )
+    assert (
+        "https://query.wikidata.org/sparql" in output.out
+        and "Question: Second" in output.out
+    )
+    assert not output.err and not connection.calls
+
+
+def test_chat_checks_graph_before_key(connection, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["cli.py", "chat", "--graph", "missing"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    assert "Unknown graph" in capsys.readouterr().err
+    assert not connection.calls

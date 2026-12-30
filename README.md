@@ -99,6 +99,28 @@ is `null`. Invalid model output stops before the endpoint call. There are no
 automatic retries. To generate a query without executing it, use
 `python cli.py --graph dbpedia "What is the capital of Germany?"`.
 
+## Interactive terminal
+
+Start a session with the same setup as [ask](#ask-a-question).
+
+```bash
+python cli.py chat --graph dbpedia
+```
+
+Ask one complete question per line. The selected graph stays active until
+you switch it. Each question uses the same pipeline as `ask` and may incur
+model charges. Previous turns are not sent to the model. A failed question
+does not end the session or trigger a retry.
+
+- `/help` lists commands.
+- `/graph` shows the current graph and available choices.
+- `/graph wikidata` switches graphs for the session without editing the config.
+- `/exit`, Ctrl+D or Ctrl+C ends the session.
+
+Commands and blank lines never call a model. Use
+`python cli.py chat --graph dbpedia --dry-run` to preview prompts and
+switch graphs without an API key or network access.
+
 ## Run a SPARQL query
 
 Use the Python environment and Rust extension from the [evaluation setup](#evaluate-sparql).

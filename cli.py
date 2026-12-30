@@ -175,10 +175,19 @@ def main() -> None:
         report.main(sys.argv[2:], compare_runs=sys.argv[1] == "compare")
         return
 
+    chatting = sys.argv[1:2] == ["chat"]
     asking = sys.argv[1:2] == ["ask"]
     evaluating = sys.argv[1:2] == ["evaluate"]
     querying = len(sys.argv) > 2 and sys.argv[1] == "query"
-    if asking:
+    if chatting:
+        parser = argparse.ArgumentParser(
+            prog="cli.py chat",
+            description="Ask independent questions in a terminal session.",
+        )
+        parser.add_argument(
+            "--graph", required=True, help="Initial graph from config.toml."
+        )
+    elif asking:
         parser = argparse.ArgumentParser(
             prog="cli.py ask",
             description="Generate and execute a SELECT query for one question.",
@@ -225,7 +234,7 @@ def main() -> None:
     else:
         parser = argparse.ArgumentParser(
             description="Send a prompt to OpenRouter.",
-            epilog="For natural-language questions, see 'python cli.py ask --help'. For SPARQL, see 'python cli.py query --help'. For benchmark runs, see 'python cli.py evaluate --help'. List saved runs with 'python cli.py experiments list'.",
+            epilog="For questions, see 'python cli.py ask --help' or 'python cli.py chat --help'. For SPARQL, see 'python cli.py query --help'. For benchmark runs, see 'python cli.py evaluate --help'. List saved runs with 'python cli.py experiments list'.",
         )
         parser.add_argument("prompt", help="The prompt to send.")
         parser.add_argument(
@@ -237,7 +246,7 @@ def main() -> None:
         help="Check inputs locally without sending requests.",
     )
     args = parser.parse_args(
-        sys.argv[2:] if asking or evaluating or querying else sys.argv[1:]
+        sys.argv[2:] if chatting or asking or evaluating or querying else sys.argv[1:]
     )
 
     config_path = Path(__file__).with_name("config.toml")
@@ -279,7 +288,31 @@ def main() -> None:
             return None, question
         return graph_prompt(config.get("graphs", {}), args.graph, question)
 
+    def answer_question(graph, question):
+        from pipeline import ask
+
+        result = ask(
+            question,
+            make_prompt=lambda text: graph_prompt(config.get("graphs"), graph, text),
+            generate=lambda prompt: ask_openrouter(
+                prompt, config["model"], read_api_key(parser)
+            ),
+        )
+        return {"graph": graph, "model": config["model"], **result}
+
     try:
+        if chatting:
+            from terminal import chat
+
+            graphs = config.get("graphs")
+            graph_prompt(graphs, args.graph, "")
+            if not args.dry_run:
+                read_api_key(parser)
+            chat(
+                args.graph, graphs, graph_prompt, answer_question, dry_run=args.dry_run
+            )
+            return
+
         if evaluating:
             from evaluation import evaluate
 
@@ -297,16 +330,7 @@ def main() -> None:
             if not args.prompt.strip():
                 parser.error("Expected a non-empty question.")
             if not args.dry_run:
-                from pipeline import ask
-
-                result = ask(
-                    args.prompt,
-                    make_prompt=make_prompt,
-                    generate=lambda prompt: ask_openrouter(
-                        prompt, config["model"], read_api_key(parser)
-                    ),
-                )
-                data = {"graph": args.graph, "model": config["model"], **result}
+                data = answer_question(args.graph, args.prompt)
                 if args.text or (not args.json and sys.stdout.isatty()):
                     from terminal import format_answer
 

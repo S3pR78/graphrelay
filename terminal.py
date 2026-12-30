@@ -1,5 +1,7 @@
 """Render ask results locally without requesting labels or calling a model."""
 
+import sys
+from http.client import HTTPException
 from urllib.parse import unquote
 
 
@@ -65,3 +67,56 @@ def format_answer(data):
         ]
     )
     return "\n".join(lines)
+
+
+def chat(graph, graphs, build_prompt, answer_question, *, dry_run=False):
+    """Keep the selected graph across turns without sending conversation history."""
+    print("GraphRelay chat | /help for commands | /exit to quit")
+    print(
+        "Dry run: no requests." if dry_run else "Each question may use model credits."
+    )
+    try:
+        while True:
+            text = input(f"GraphRelay [{clean(graph)}] > ").strip()
+            if not text:
+                continue
+            try:
+                if text == "/exit":
+                    return
+                if text == "/help":
+                    print("/graph [name]  Show or switch graphs")
+                    print("/exit          End this session")
+                    print(
+                        "Ask one complete question per line. Previous turns are not sent."
+                    )
+                    continue
+                if text.startswith("/"):
+                    parts = text.split()
+                    if parts == ["/graph"]:
+                        print(
+                            f"Current: {clean(graph)} | Available: {clean(', '.join(graphs))}"
+                        )
+                    elif parts[0] == "/graph" and len(parts) == 2:
+                        build_prompt(graphs, parts[1], "")
+                        graph = parts[1]
+                        print(f"Switched to {clean(graph)}.")
+                    else:
+                        print(
+                            "Unknown command or invalid arguments. Type /help.",
+                            file=sys.stderr,
+                        )
+                    continue
+                if dry_run:
+                    endpoint, prompt = build_prompt(graphs, graph, text)
+                    print(f"Endpoint: {endpoint}\n{prompt}")
+                else:
+                    print(format_answer(answer_question(graph, text)))
+            except (ValueError, RuntimeError) as error:
+                print(clean(str(error)), file=sys.stderr)
+            except (OSError, HTTPException):
+                print(
+                    "Could not reach OpenRouter. Check your connection and retry.",
+                    file=sys.stderr,
+                )
+    except (EOFError, KeyboardInterrupt):
+        print()
