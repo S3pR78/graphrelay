@@ -272,6 +272,52 @@ def delta(value, baseline, fmt):
     return f"{value - baseline:{fmt}}"
 
 
+def errors_by_question(summary):
+    return {key: name for name, ids in summary.issues.items() for key in ids}
+
+
+def error_changes(baseline, variant, label):
+    """Compare every missed question once, including changes between categories."""
+    current = errors_by_question(variant)
+    counts = {"Resolved": 0, "New": 0, "Persistent": 0, "Changed": 0}
+    transitions = {}
+    affected = baseline.keys() | current.keys()
+    for key in sorted(affected):
+        before = baseline.get(key, "HIT")
+        after = current.get(key, "HIT")
+        if after == "HIT":
+            status = "Resolved"
+        elif before == "HIT":
+            status = "New"
+        elif before == after:
+            status = "Persistent"
+        else:
+            status = "Changed"
+        counts[status] += 1
+        transitions.setdefault((status, before, after), []).append(key)
+
+    counts["Hits in both"] = variant.run["question_count"] - len(affected)
+    lines = [
+        "",
+        f"### Error changes · {cell(label)}",
+        "",
+        " · ".join(f"{name}: {count}" for name, count in counts.items()),
+    ]
+    if transitions:
+        lines.extend(
+            [
+                "",
+                "| Status | Baseline | Variant | Count | Question IDs |",
+                "| --- | --- | --- | ---: | --- |",
+            ]
+        )
+        for (status, before, after), ids in transitions.items():
+            lines.append(
+                f"| {status} | {before} | {after} | {len(ids)} | {', '.join(map(cell, ids))} |"
+            )
+    return lines
+
+
 def comparison_table(group):
     base = group[0]
     run = base.run
@@ -293,6 +339,8 @@ def comparison_table(group):
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     n = run["question_count"]
+    baseline_errors = errors_by_question(base)
+    details = []
     for item in group:
         label = item.source.name
         if item.source != item.snapshot:
@@ -301,6 +349,7 @@ def comparison_table(group):
             label += " (baseline)"
         changes = ["—"] * 4
         if item is not base:
+            details.extend(error_changes(baseline_errors, item, label))
             changes = [
                 delta(100 * item.rate, 100 * base.rate, "+.1f"),
                 delta(item.f1, base.f1, "+.3f"),
@@ -321,7 +370,7 @@ def comparison_table(group):
             changes[3],
         ]
         lines.append("| " + " | ".join(map(cell, row)) + " |")
-    return "\n".join(lines)
+    return "\n".join(lines + details)
 
 
 def compare(folders):

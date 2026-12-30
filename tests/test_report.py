@@ -123,6 +123,11 @@ def test_offline_cli_combines_retry_and_second_graph(run, tmp_path):
     assert "HTTP 429" not in export.stdout
     comparison = compare([run, retry])
     assert "original/retry (retry)" in comparison
+    assert "| Changed | ENDPOINT_ERROR | RESULT_MISMATCH | 1 | two |" in comparison
+    assert (
+        "Resolved: 0 · New: 0 · Persistent: 0 · Changed: 1 · Hits in both: 1"
+        in comparison
+    )
     assert "2/2 | 0.500 | -0.500 | n/a | n/a | 5.000 | +2.000" in comparison
     with pytest.raises(ValueError, match="one snapshot"):
         report([run, retry])
@@ -162,6 +167,44 @@ def test_compare_cli_uses_first_baseline_for_all_variants(run, tmp_path):
         "1/2 (50.0%) | +0.0 | 1/2 | 1.000 | +0.000 | 24 | +4 | 5.000 | +2.000"
         in result.stdout
     )
+
+    assert "| New | HIT | RESULT_MISMATCH | 1 | one |" in result.stdout
+    assert (
+        result.stdout.count(
+            "| Persistent | ENDPOINT_ERROR | ENDPOINT_ERROR | 1 | two |"
+        )
+        == 2
+    )
+    assert (
+        "Resolved: 0 · New: 0 · Persistent: 1 · Changed: 0 · Hits in both: 1"
+        in result.stdout
+    )
+
+
+def test_compare_groups_resolved_questions_and_handles_perfect_runs(run, tmp_path):
+    perfect = shutil.copytree(run, tmp_path / "perfect")
+    answers = {"two": {"Paris": 1}, "one": {"Berlin": 1}}
+    save(perfect, "errors", {})
+    save(perfect, "reference", answers)
+    save(perfect, "predicted", answers)
+    scores = read(perfect, "metrics")
+    save(perfect, "metrics", dict(scores, two=scores["one"]))
+    save(
+        run,
+        "errors",
+        {key: {"stage": "prediction", "error": "HTTP 502"} for key in answers},
+    )
+    save(run, "reference", {})
+    save(run, "predicted", {})
+    result = compare([run, perfect])
+    assert "| Resolved | ENDPOINT_ERROR | HIT | 2 | one, two |" in result
+    assert (
+        "Resolved: 2 · New: 0 · Persistent: 0 · Changed: 0 · Hits in both: 0" in result
+    )
+    same = shutil.copytree(perfect, tmp_path / "same")
+    result = compare([perfect, same])
+    assert "Hits in both: 2" in result
+    assert "| Status |" not in result
 
 
 def test_compare_incomplete_measurements(run, tmp_path):

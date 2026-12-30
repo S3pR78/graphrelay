@@ -243,6 +243,23 @@ A retry can be compared with its original run to inspect recovery. It reuses
 the same model responses and adds retry time. Saved-answer runs exclude
 generation time, so compare timings within the same execution mode.
 
+### Error changes by question
+
+Each variant is compared with the first run for its graph. The comparison
+rebuilds categories from saved results, so older runs work without
+`error_analysis.json`. The table groups question IDs by transition.
+
+| Status | Baseline | Variant |
+| --- | --- | --- |
+| Resolved | Miss | Exact match |
+| New | Exact match | Miss |
+| Persistent | Miss | Same error category |
+| Changed | Miss | Different error category |
+
+Questions answered correctly in both runs appear only in the summary.
+A resolved error indicates a recovered hit. A retry or a change in endpoint
+availability can also explain that recovery.
+
 ## Run offline checks
 
 With the extension built and the project environment active, run these checks
