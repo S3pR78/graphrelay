@@ -173,6 +173,41 @@ hit rate. Precision, recall and F1 use the saved AKSW scores for executed
 pairs. Missing token counts appear as `n/a`, including totals with incomplete
 coverage. Each row shows the question ID, outcome, F1 and token counts.
 
+### Error analysis
+
+Each evaluation also writes `error_analysis.json` next to `report.md`.
+To export one or more existing snapshots offline, redirect JSON output to
+a new file. Pick one snapshot per original run.
+
+```bash
+python cli.py report --errors-json path/to/dbpedia-run path/to/wikidata-run > error_analysis.json
+```
+
+Schema version 1 contains a `runs` array. Each entry identifies the original
+run, optional retry, graph, benchmark, split, language and model. It records
+`question_count`, `hits`, `misses`, `scored` and `scoring_failed`.
+Each key in `categories` maps to a `count` and a list of `question_ids`.
+Counts sum to `misses`, including valid but incorrect results. A perfect run
+has an empty `categories` object. Look up execution details by question ID
+in the snapshot's `errors.json`. The export omits raw messages, prompts and
+model responses.
+
+Each graph with missed questions gets a table of categories, counts and
+question IDs. Each miss appears once. The question rows retain the original
+stage and message. Rebuild older reports with the same offline `report` command.
+
+- `EMPTY_RESULT` means a nonempty reference and an empty prediction.
+  `EMPTY_REFERENCE` flags a reference that needs review. `RESULT_MISMATCH`
+  means two different nonempty answer sets.
+- Validation distinguishes syntax errors, undeclared prefixes and forbidden
+  operations. Other validation failures remain `VALIDATION_ERROR`.
+- Rate limits and timeouts are separate from other generation or execution
+  failures. An endpoint HTTP error is distinct from a valid empty result.
+
+Categories describe observed outcomes. They cannot establish why a valid
+query returned the wrong answers. Run-level scoring failures are reported
+separately and do not change the question counts.
+
 ## Experiment history
 
 ```bash
@@ -207,6 +242,23 @@ produce `n/a` for the corresponding change.
 A retry can be compared with its original run to inspect recovery. It reuses
 the same model responses and adds retry time. Saved-answer runs exclude
 generation time, so compare timings within the same execution mode.
+
+### Error changes by question
+
+Each variant is compared with the first run for its graph. The comparison
+rebuilds categories from saved results, so older runs work without
+`error_analysis.json`. The table groups question IDs by transition.
+
+| Status | Baseline | Variant |
+| --- | --- | --- |
+| Resolved | Miss | Exact match |
+| New | Exact match | Miss |
+| Persistent | Miss | Same error category |
+| Changed | Miss | Different error category |
+
+Questions answered correctly in both runs appear only in the summary.
+A resolved error indicates a recovered hit. A retry or a change in endpoint
+availability can also explain that recovery.
 
 ## Run offline checks
 

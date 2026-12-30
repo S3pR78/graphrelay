@@ -39,10 +39,59 @@ class Summary:
     f1: float | None
     tokens: int | None
     seconds: float
+    issues: dict[str, list[str]]
+
+    def error_analysis(self):
+        return {
+            "run_id": self.source.name,
+            "retry_id": self.snapshot.name if self.snapshot != self.source else None,
+            "graph": self.run["graph"],
+            "benchmark": self.run["benchmark"],
+            "split": self.run["split"],
+            "language": self.run["language"],
+            "model": self.run["model"],
+            "question_count": self.run["question_count"],
+            "hits": self.hits,
+            "misses": self.run["question_count"] - self.hits,
+            "scored": self.scored,
+            "scoring_failed": bool(self.run.get("scoring_error")),
+            "categories": {
+                name: {"count": len(ids), "question_ids": ids}
+                for name, ids in sorted(self.issues.items())
+            },
+        }
 
     @property
     def rate(self):
         return self.hits / self.run["question_count"]
+
+
+def error_category(error):
+    """Classify saved diagnostics without executing the query again."""
+    stage, message = error["stage"], error["error"]
+    if stage == "validation":
+        if "undeclared prefix" in message:
+            return "UNDEFINED_PREFIX"
+        if message.startswith(
+            ("Invalid SPARQL syntax", "Invalid SPARQL: syntax error")
+        ):
+            return "SYNTAX_ERROR"
+        if message in ("SERVICE and FROM are not allowed.", "Expected a SELECT query."):
+            return "FORBIDDEN_OPERATION"
+        return "VALIDATION_ERROR"
+    if stage == "extraction":
+        return "EXTRACTION_ERROR"
+    if stage in ("generation", "reference", "prediction"):
+        if "HTTP 429" in message:
+            return "RATE_LIMIT"
+        if message == "TimeoutError" or "timed out" in message:
+            return "TIMEOUT"
+        if stage == "generation":
+            return "GENERATION_ERROR"
+        if "HTTP " in message:
+            return "ENDPOINT_ERROR"
+        return "EXECUTION_ERROR"
+    return "UNKNOWN_ERROR"
 
 
 def section(folder, *, details=True):
@@ -82,6 +131,7 @@ def section(folder, *, details=True):
         if scores.keys() != predictions.keys() | {"average"}:
             raise ValueError(f"Inconsistent metric IDs in {folder}")
 
+    issues = {}
     hits = empty = 0
     rows = []
     counts = []
@@ -90,17 +140,24 @@ def section(folder, *, details=True):
         counts.append(tokens)
         if key in errors:
             error = errors[key]
+            category = error_category(error)
             outcome = f"{error['stage']} — {error['error']}"
         elif not refs[key]:
             outcome = "Empty reference"
+            category = "EMPTY_REFERENCE"
         elif not predictions[key]:
             outcome = "Empty prediction"
+            category = "EMPTY_RESULT"
             empty += 1
         elif set(predictions[key]) == set(refs[key]):
             outcome = "Hit"
+            category = None
             hits += 1
         else:
             outcome = "Mismatch"
+            category = "RESULT_MISMATCH"
+        if category:
+            issues.setdefault(category, []).append(key)
         if not details:
             continue
         f1 = f"{scores[key]['set_F']:.3f}" if key in scores else "n/a"
@@ -117,6 +174,7 @@ def section(folder, *, details=True):
         scores["average"]["set_F"] if scores else None,
         totals[-1],
         seconds,
+        issues,
     )
     if not details:
         return "", summary
@@ -154,11 +212,31 @@ def section(folder, *, details=True):
             *rows,
         ]
     )
+    if issues:
+        lines.extend(
+            [
+                "",
+                "### Error analysis",
+                "",
+                "| Category | Count | Question IDs |",
+                "| --- | ---: | --- |",
+            ]
+        )
+        for name, ids in sorted(
+            issues.items(), key=lambda pair: (-len(pair[1]), pair[0])
+        ):
+            lines.append(f"| {name} | {len(ids)} | {', '.join(map(cell, ids))} |")
     return "\n".join(lines), summary
 
 
 def report(folders):
+    return build_reports(folders)[0]
+
+
+def build_reports(folders):
+    """Build Markdown and machine-readable diagnostics from the same snapshots."""
     sections = []
+    analyses = []
     hits = count = 0
     seconds = 0.0
     seen = set()
@@ -169,10 +247,11 @@ def report(folders):
             raise ValueError(f"Choose one snapshot per run: {source.name}")
         seen.add(source)
         sections.append(body)
+        analyses.append(summary.error_analysis())
         hits += summary.hits
         count += summary.run["question_count"]
         seconds += summary.seconds
-    return (
+    markdown = (
         "\n\n".join(
             [
                 "# GraphRelay evaluation",
@@ -184,12 +263,59 @@ def report(folders):
         )
         + "\n"
     )
+    return markdown, {"schema_version": 1, "runs": analyses}
 
 
 def delta(value, baseline, fmt):
     if value is None or baseline is None:
         return "n/a"
     return f"{value - baseline:{fmt}}"
+
+
+def errors_by_question(summary):
+    return {key: name for name, ids in summary.issues.items() for key in ids}
+
+
+def error_changes(baseline, variant, label):
+    """Compare every missed question once, including changes between categories."""
+    current = errors_by_question(variant)
+    counts = {"Resolved": 0, "New": 0, "Persistent": 0, "Changed": 0}
+    transitions = {}
+    affected = baseline.keys() | current.keys()
+    for key in sorted(affected):
+        before = baseline.get(key, "HIT")
+        after = current.get(key, "HIT")
+        if after == "HIT":
+            status = "Resolved"
+        elif before == "HIT":
+            status = "New"
+        elif before == after:
+            status = "Persistent"
+        else:
+            status = "Changed"
+        counts[status] += 1
+        transitions.setdefault((status, before, after), []).append(key)
+
+    counts["Hits in both"] = variant.run["question_count"] - len(affected)
+    lines = [
+        "",
+        f"### Error changes · {cell(label)}",
+        "",
+        " · ".join(f"{name}: {count}" for name, count in counts.items()),
+    ]
+    if transitions:
+        lines.extend(
+            [
+                "",
+                "| Status | Baseline | Variant | Count | Question IDs |",
+                "| --- | --- | --- | ---: | --- |",
+            ]
+        )
+        for (status, before, after), ids in transitions.items():
+            lines.append(
+                f"| {status} | {before} | {after} | {len(ids)} | {', '.join(map(cell, ids))} |"
+            )
+    return lines
 
 
 def comparison_table(group):
@@ -213,6 +339,8 @@ def comparison_table(group):
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     n = run["question_count"]
+    baseline_errors = errors_by_question(base)
+    details = []
     for item in group:
         label = item.source.name
         if item.source != item.snapshot:
@@ -221,6 +349,7 @@ def comparison_table(group):
             label += " (baseline)"
         changes = ["—"] * 4
         if item is not base:
+            details.extend(error_changes(baseline_errors, item, label))
             changes = [
                 delta(100 * item.rate, 100 * base.rate, "+.1f"),
                 delta(item.f1, base.f1, "+.3f"),
@@ -241,7 +370,7 @@ def comparison_table(group):
             changes[3],
         ]
         lines.append("| " + " | ".join(map(cell, row)) + " |")
-    return "\n".join(lines)
+    return "\n".join(lines + details)
 
 
 def compare(folders):
@@ -280,10 +409,21 @@ def main(args, *, compare_runs=False):
     )
     parser = argparse.ArgumentParser(prog=f"cli.py {command}", description=description)
     parser.add_argument("runs", type=Path, nargs="+", help="Saved evaluation directory")
+    if not compare_runs:
+        parser.add_argument(
+            "--errors-json",
+            action="store_true",
+            help="Print error analysis as JSON instead of Markdown.",
+        )
     options = parser.parse_args(args)
     try:
-        render = compare if compare_runs else report
-        print(render(options.runs), end="")
+        if compare_runs:
+            print(compare(options.runs), end="")
+        elif options.errors_json:
+            _, analysis = build_reports(options.runs)
+            print(json.dumps(analysis, ensure_ascii=False, indent=2))
+        else:
+            print(report(options.runs), end="")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         parser.error(f"Cannot read evaluation: {error}")
 

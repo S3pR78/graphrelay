@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from report import compare, read, report
+from report import compare, error_category, read, report
 
 CLI = Path(__file__).resolve().parents[1] / "cli.py"
 
@@ -101,9 +101,33 @@ def test_offline_cli_combines_retry_and_second_graph(run, tmp_path):
     assert "Mismatch" in result.stdout
     assert "HTTP 429" in result.stdout
     assert "HTTP 502" not in result.stdout
+    assert "| RESULT_MISMATCH | 1 | two |" in result.stdout
+    assert "| RATE_LIMIT | 1 | three |" in result.stdout
+    assert "ENDPOINT_ERROR" not in result.stdout
     assert "n/a / n/a / n/a" in result.stdout
+    export = subprocess.run(
+        [sys.executable, CLI, "report", "--errors-json", retry, other],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+        env={},
+    )
+    first, second = json.loads(export.stdout)["runs"]
+    assert first["run_id"] == "original" and first["retry_id"] == "retry"
+    assert first["categories"] == {
+        "RESULT_MISMATCH": {"count": 1, "question_ids": ["two"]}
+    }
+    assert second["graph"] == "wikidata" and second["retry_id"] is None
+    assert second["categories"]["RATE_LIMIT"]["question_ids"] == ["three"]
+    assert "HTTP 429" not in export.stdout
     comparison = compare([run, retry])
     assert "original/retry (retry)" in comparison
+    assert "| Changed | ENDPOINT_ERROR | RESULT_MISMATCH | 1 | two |" in comparison
+    assert (
+        "Resolved: 0 · New: 0 · Persistent: 0 · Changed: 1 · Hits in both: 1"
+        in comparison
+    )
     assert "2/2 | 0.500 | -0.500 | n/a | n/a | 5.000 | +2.000" in comparison
     with pytest.raises(ValueError, match="one snapshot"):
         report([run, retry])
@@ -143,6 +167,44 @@ def test_compare_cli_uses_first_baseline_for_all_variants(run, tmp_path):
         "1/2 (50.0%) | +0.0 | 1/2 | 1.000 | +0.000 | 24 | +4 | 5.000 | +2.000"
         in result.stdout
     )
+
+    assert "| New | HIT | RESULT_MISMATCH | 1 | one |" in result.stdout
+    assert (
+        result.stdout.count(
+            "| Persistent | ENDPOINT_ERROR | ENDPOINT_ERROR | 1 | two |"
+        )
+        == 2
+    )
+    assert (
+        "Resolved: 0 · New: 0 · Persistent: 1 · Changed: 0 · Hits in both: 1"
+        in result.stdout
+    )
+
+
+def test_compare_groups_resolved_questions_and_handles_perfect_runs(run, tmp_path):
+    perfect = shutil.copytree(run, tmp_path / "perfect")
+    answers = {"two": {"Paris": 1}, "one": {"Berlin": 1}}
+    save(perfect, "errors", {})
+    save(perfect, "reference", answers)
+    save(perfect, "predicted", answers)
+    scores = read(perfect, "metrics")
+    save(perfect, "metrics", dict(scores, two=scores["one"]))
+    save(
+        run,
+        "errors",
+        {key: {"stage": "prediction", "error": "HTTP 502"} for key in answers},
+    )
+    save(run, "reference", {})
+    save(run, "predicted", {})
+    result = compare([run, perfect])
+    assert "| Resolved | ENDPOINT_ERROR | HIT | 2 | one, two |" in result
+    assert (
+        "Resolved: 2 · New: 0 · Persistent: 0 · Changed: 0 · Hits in both: 0" in result
+    )
+    same = shutil.copytree(perfect, tmp_path / "same")
+    result = compare([perfect, same])
+    assert "Hits in both: 2" in result
+    assert "| Status |" not in result
 
 
 def test_compare_incomplete_measurements(run, tmp_path):
@@ -227,3 +289,43 @@ def test_history_keeps_retry_after_parent_and_warns_on_broken_run(run, tmp_path)
         "3.000 | sample/dbpedia/runs/original |"
     ) < result.stdout.index("5.000 | sample/dbpedia/runs/original/retry-one (retry)")
     assert len(result.stdout.splitlines()) == 4
+
+
+@pytest.mark.parametrize(
+    ("stage", "message", "expected"),
+    [
+        ("validation", "Invalid SPARQL syntax.", "SYNTAX_ERROR"),
+        ("validation", "Invalid SPARQL: syntax error (1:12).", "SYNTAX_ERROR"),
+        ("validation", "Invalid SPARQL: undeclared prefix (1:12).", "UNDEFINED_PREFIX"),
+        ("validation", "SERVICE and FROM are not allowed.", "FORBIDDEN_OPERATION"),
+        ("validation", "Expected a SELECT query.", "FORBIDDEN_OPERATION"),
+        ("validation", "Invalid input.", "VALIDATION_ERROR"),
+        ("extraction", "Multiple blocks.", "EXTRACTION_ERROR"),
+        ("generation", "OpenRouter request failed (HTTP 401).", "GENERATION_ERROR"),
+        ("generation", "TimeoutError", "TIMEOUT"),
+        ("reference", "text2sparql query timed out.", "TIMEOUT"),
+        ("prediction", "text2sparql query failed (HTTP 502).", "ENDPOINT_ERROR"),
+        ("prediction", "text2sparql query failed (HTTP 429).", "RATE_LIMIT"),
+        ("reference", "KeyError", "EXECUTION_ERROR"),
+        ("other", "Unknown", "UNKNOWN_ERROR"),
+    ],
+)
+def test_error_category(stage, message, expected):
+    assert error_category({"stage": stage, "error": message}) == expected
+
+
+def test_error_analysis_counts_each_miss_once(run):
+    assert "| ENDPOINT_ERROR | 1 | two |" in report([run])
+    save(run, "errors", {})
+    scores = read(run, "metrics")
+    save(run, "metrics", dict(scores, two=scores["one"]))
+    answers = {"one": {"Berlin": 1}, "two": {"Paris": 1}}
+    save(run, "reference", answers)
+    save(run, "predicted", answers)
+    assert "### Error analysis" not in report([run])
+    save(run, "predicted", {"one": {}, "two": {}})
+    assert "| EMPTY_RESULT | 2 | one, two |" in report([run])
+    save(run, "reference", {"one": {}, "two": {"Paris": 1}})
+    result = report([run])
+    assert "| EMPTY_REFERENCE | 1 | one |" in result
+    assert "| EMPTY_RESULT | 1 | two |" in result
