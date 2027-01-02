@@ -423,3 +423,18 @@ def test_chat_checks_graph_before_key(connection, monkeypatch, capsys):
     assert exc.value.code == 2
     assert "Unknown graph" in capsys.readouterr().err
     assert not connection.calls
+
+
+def test_executor_preserves_unbound_columns(connection):
+    data = {"head": {"vars": ["x"]}, "results": {"bindings": [{}]}}
+    connection.body = json.dumps(data).encode()
+    assert executor.execute_query("https://example.org/sparql", QUERY) == data
+
+
+def test_executor_rejects_malformed_rdf_term(connection):
+    row = {"x": {"type": "unknown", "value": "x"}}
+    connection.body = json.dumps(
+        {"head": {"vars": ["x"]}, "results": {"bindings": [row]}}
+    ).encode()
+    with pytest.raises(RuntimeError, match="Expected SPARQL SELECT"):
+        executor.execute_query("https://example.org/sparql", QUERY)

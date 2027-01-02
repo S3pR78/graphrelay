@@ -163,6 +163,20 @@ SPARQL Results JSON. Look for Berlin or Q64 in
 Endpoint failures exit with code 1. Invalid input exits with code 2.
 Use LIMIT for exploratory queries to keep the result small.
 
+The executor uses the Rust [result validator](VALIDATION.md) and rejects
+malformed SELECT responses. Empty and partially bound results keep their
+original JSON. To inspect a result in Python after rebuilding the extension:
+
+```python
+from graphrelay_core import inspect_result
+
+result = {
+    "head": {"vars": ["count", "label"]},
+    "results": {"bindings": [{"count": {"type": "literal", "value": "0"}}]},
+}
+print(inspect_result(result))  # Only label is unbound.
+```
+
 ## Evaluate SPARQL
 
 Evaluation uses a Rust extension to extract SPARQL from generated or saved

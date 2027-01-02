@@ -1,3 +1,6 @@
+mod result;
+mod result_py;
+
 /// Unwrap one Markdown block without rewriting the query or parsing SPARQL.
 fn extract_query(raw: &str) -> Result<&str, &'static str> {
     let query = if let Some(block) = raw.trim().strip_prefix("```") {
@@ -52,7 +55,15 @@ fn validate_query(query: &str) -> Result<(), String> {
 
 #[pyo3::pymodule]
 mod graphrelay_core {
-    use pyo3::PyResult;
+    use pyo3::types::PyDict;
+    use pyo3::{Bound, PyResult};
+
+    /// Inspect raw SELECT results without changing the input or executing a query.
+    #[pyo3::pyfunction]
+    fn inspect_result<'py>(result: &Bound<'py, PyDict>) -> PyResult<Bound<'py, PyDict>> {
+        super::result_py::report(result)
+    }
+
     use pyo3::exceptions::PyValueError;
 
     /// Return the version of the compiled Rust library.

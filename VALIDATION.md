@@ -1,6 +1,6 @@
 # Deterministic validation in GraphRelay
 
-Step 72c · Design proposal for the next implementation steps
+Step 72d · SELECT result inspection implemented, query inspection and repair planned
 
 ## Responsibility
 
@@ -11,18 +11,18 @@ records timings and displays findings. Only Python can initiate a retry.
 
 Keep the existing PyO3 module, `graphrelay_core`. Preserve the behavior of
 `extract_query(raw)` and `validate_query(query)`, including their Python
-exceptions. The new functions below are proposals. No runtime changes are
-part of this step.
+exceptions. The executor uses `inspect_result` on raw endpoint responses.
+The isolated AKSW environment does not yet load the extension.
 
 ## Shared contract
 
 Use two entry points so callers can check a query before sending it and
 inspect a result without parsing the query again.
 
-| Proposed Python call | Rust responsibility |
+| Python call | Rust responsibility |
 |---|---|
 | `inspect_result(result: dict) -> dict` | Inspect raw SPARQL SELECT Results JSON. |
-| `inspect_query(query: str, *, profile: dict \| None = None) -> dict` | Check syntax, query restrictions and optional schema constraints. |
+| Planned: `inspect_query(query: str, *, profile: dict \| None = None) -> dict` | Check syntax, query restrictions and optional schema constraints. |
 
 Use Rust enums for stage, severity and code. Return a Rust report through
 PyO3 as plain Python data. Map each enum to a stable lowercase string.
@@ -73,6 +73,8 @@ Apply these rules in order:
 | Rows exist but some projected names never bind | `unbound_columns` · warning | List the names and preserve the rows. |
 | Every projected name binds at least once | No issues | Preserve the rows. |
 
+Virtuoso aggregate labels such as `.1` are accepted when declared in
+`head.vars`. They are result labels, not SPARQL source variables.
 A row of `{}` is different from zero rows. A bound zero, false or empty
 string is a value. An absent OPTIONAL binding in only some rows is valid.
 Wrong API argument types raise Python `TypeError`. Transport failures

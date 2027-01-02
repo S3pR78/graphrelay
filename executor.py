@@ -6,7 +6,7 @@ from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from time import monotonic
 from urllib.parse import urlencode, urlsplit
 
-from graphrelay_core import validate_query
+from graphrelay_core import inspect_result, validate_query
 from pyparsing import ParseBaseException, ParseResults
 from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
@@ -97,25 +97,7 @@ def execute_query(
     except ValueError:
         raise RuntimeError("SPARQL endpoint returned invalid JSON.") from None
 
-    if not (
-        isinstance(data, dict)
-        and isinstance(data.get("head"), dict)
-        and isinstance(data["head"].get("vars"), list)
-        and all(isinstance(var, str) for var in data["head"]["vars"])
-        and isinstance(data.get("results"), dict)
-        and isinstance(data["results"].get("bindings"), list)
-        and all(
-            isinstance(row, dict)
-            and all(
-                name in data["head"]["vars"]
-                and isinstance(term, dict)
-                and isinstance(term.get("type"), str)
-                and isinstance(term.get("value"), str)
-                for name, term in row.items()
-            )
-            for row in data["results"]["bindings"]
-        )
-    ):
+    if not isinstance(data, dict) or inspect_result(data)["status"] == "error":
         raise RuntimeError("Expected SPARQL SELECT results.")
     if timings is not None:
         timings["endpoint_seconds"] = round(monotonic() - start, 6)
