@@ -53,16 +53,21 @@ def connection(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "graph, host", [("dbpedia", "dbpedia.org"), ("wikidata", "query.wikidata.org")]
+    "graph, host, path",
+    [
+        ("dbpedia", "dbpedia.org", "/sparql"),
+        ("wikidata", "query.wikidata.org", "/sparql"),
+        ("orkg", "orkg.org", "/triplestore/sparql"),
+    ],
 )
-def test_query_cli(connection, monkeypatch, capsys, graph, host):
+def test_query_cli(connection, monkeypatch, capsys, graph, host, path):
     monkeypatch.setattr(sys, "argv", ["cli.py", "query", "--graph", graph, QUERY])
     cli.main()
     assert json.loads(capsys.readouterr().out) == RESULT
     (request,) = connection.calls
     assert request[:3] == (host, 60, "GET")
     url = urlsplit(request[3])
-    assert url.path == "/sparql"
+    assert url.path == path
     assert parse_qs(url.query) == {"query": [QUERY]}
     assert request[4]["Accept"] == "application/sparql-results+json"
     assert "Authorization" not in request[4]

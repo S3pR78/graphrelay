@@ -75,6 +75,7 @@ client is only needed for benchmarks. Preview the prompt without a key or networ
 
 ```bash
 python cli.py ask --graph dbpedia --dry-run "What is the capital of Germany?"
+python cli.py ask --graph orkg --dry-run "List five papers and their contributions."
 ```
 
 Each command below makes one potentially billable model request. GraphRelay
