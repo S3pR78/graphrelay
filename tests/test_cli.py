@@ -99,6 +99,7 @@ def test_dry_run_echoes_prompt_without_api_key(monkeypatch):
     [
         ("dbpedia", "https://dbpedia.org/sparql", "dbo", "wdt"),
         ("wikidata", "https://query.wikidata.org/sparql", "wdt", "dbo"),
+        ("orkg", "https://orkg.org/triplestore/sparql", "orkgp", "wdt"),
     ],
 )
 def test_graph_dry_run(monkeypatch, graph, endpoint, prefix, other_prefix):

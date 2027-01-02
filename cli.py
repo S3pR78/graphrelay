@@ -179,7 +179,13 @@ def main() -> None:
     asking = sys.argv[1:2] == ["ask"]
     evaluating = sys.argv[1:2] == ["evaluate"]
     querying = len(sys.argv) > 2 and sys.argv[1] == "query"
-    if chatting:
+    checking = sys.argv[1:2] == ["health"]
+    if checking:
+        parser = argparse.ArgumentParser(
+            prog="cli.py health", description="Check for data at a SPARQL endpoint."
+        )
+        parser.add_argument("--graph", required=True)
+    elif chatting:
         parser = argparse.ArgumentParser(
             prog="cli.py chat",
             description="Ask independent questions in a terminal session.",
@@ -246,7 +252,9 @@ def main() -> None:
         help="Check inputs locally without sending requests.",
     )
     args = parser.parse_args(
-        sys.argv[2:] if chatting or asking or evaluating or querying else sys.argv[1:]
+        sys.argv[2:]
+        if chatting or asking or evaluating or querying or checking
+        else sys.argv[1:]
     )
 
     config_path = Path(__file__).with_name("config.toml")
@@ -256,16 +264,28 @@ def main() -> None:
     except (OSError, ValueError) as error:
         parser.error(f"Cannot read config.toml: {error}")
 
-    if querying:
+    if querying or checking:
         try:
             endpoint = graph_endpoint(config.get("graphs"), args.graph)
-            from executor import check_query, execute_query
+            from executor import (
+                check_endpoint,
+                check_query,
+                execute_query,
+                health_query,
+            )
+
+            query = (
+                health_query(config["graphs"][args.graph]) if checking else args.sparql
+            )
 
             if args.dry_run:
-                check_query(args.sparql)
-                print(f"Graph: {args.graph}\nEndpoint: {endpoint}\n{args.sparql}")
+                check_query(query)
+                print(f"Graph: {args.graph}\nEndpoint: {endpoint}\n{query}")
+            elif checking:
+                check_endpoint(endpoint, query)
+                print(f"Health check passed: {args.graph} ({endpoint})")
             else:
-                result = execute_query(endpoint, args.sparql)
+                result = execute_query(endpoint, query)
                 print(json.dumps(result, indent=2, ensure_ascii=False))
         except ImportError as error:
             parser.error(f"Missing SPARQL dependency ({error.name}). See README setup.")

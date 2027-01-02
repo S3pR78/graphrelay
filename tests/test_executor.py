@@ -53,19 +53,63 @@ def connection(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "graph, host", [("dbpedia", "dbpedia.org"), ("wikidata", "query.wikidata.org")]
+    "graph, host, path",
+    [
+        ("dbpedia", "dbpedia.org", "/sparql"),
+        ("wikidata", "query.wikidata.org", "/sparql"),
+        ("orkg", "orkg.org", "/triplestore/sparql"),
+    ],
 )
-def test_query_cli(connection, monkeypatch, capsys, graph, host):
+def test_query_cli(connection, monkeypatch, capsys, graph, host, path):
     monkeypatch.setattr(sys, "argv", ["cli.py", "query", "--graph", graph, QUERY])
     cli.main()
     assert json.loads(capsys.readouterr().out) == RESULT
     (request,) = connection.calls
     assert request[:3] == (host, 60, "GET")
     url = urlsplit(request[3])
-    assert url.path == "/sparql"
+    assert url.path == path
     assert parse_qs(url.query) == {"query": [QUERY]}
     assert request[4]["Accept"] == "application/sparql-results+json"
     assert "Authorization" not in request[4]
+
+
+@pytest.mark.parametrize("graph", ["dbpedia", "wikidata", "orkg"])
+def test_health_preview_and_live_request(connection, monkeypatch, capsys, graph):
+    argv = ["cli.py", "health", "--graph", graph]
+    monkeypatch.setattr(sys, "argv", [*argv, "--dry-run"])
+    cli.main()
+    preview = capsys.readouterr().out
+    assert not connection.calls
+    assert "SELECT ?item" in preview and "LIMIT 1" in preview
+    row = {"item": {"type": "uri", "value": "https://example.org/resource"}}
+    connection.body = json.dumps(
+        {"head": {"vars": ["item"]}, "results": {"bindings": [row]}}
+    ).encode()
+    monkeypatch.setattr(sys, "argv", argv)
+    cli.main()
+    assert f"Health check passed: {graph}" in capsys.readouterr().out
+    (request,) = connection.calls
+    assert parse_qs(urlsplit(request[3]).query)["query"][0] in preview
+
+
+@pytest.mark.parametrize(
+    "rows", [[], [{}], [{"item": {"type": "literal", "value": "0"}}]]
+)
+def test_health_rejects_missing_resource(connection, monkeypatch, capsys, rows):
+    connection.body = json.dumps(
+        {"head": {"vars": ["item"]}, "results": {"bindings": rows}}
+    ).encode()
+    monkeypatch.setattr(sys, "argv", ["cli.py", "health", "--graph", "orkg"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 1
+    assert "no resource bound" in capsys.readouterr().err
+
+
+def test_health_reports_http_error(connection):
+    connection.status = 403
+    with pytest.raises(RuntimeError, match="health check failed: .*HTTP 403"):
+        executor.check_endpoint("https://example.org/sparql", QUERY)
 
 
 def test_preview_is_offline(connection, monkeypatch, capsys):

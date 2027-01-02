@@ -17,7 +17,7 @@ from pathlib import Path
 import yaml
 from graphrelay_core import extract_query
 
-from executor import check_query
+from executor import check_endpoint, check_query, health_query
 from report import build_reports
 
 
@@ -169,6 +169,8 @@ def evaluate(args, config, root, make_prompt, generate):
     client = aksw("--version").strip()
     if not client.startswith("text2sparql 2.1.0 "):
         raise RuntimeError("Expected text2sparql-client==2.1.0.")
+    check_endpoint(endpoint, health_query(config["graphs"][args.graph]))
+    print(f"Health check passed: {args.graph}", flush=True)
     start = time.monotonic()
     now = datetime.now(timezone.utc)
     parent = root / "results" / args.benchmark / args.graph / "runs"
