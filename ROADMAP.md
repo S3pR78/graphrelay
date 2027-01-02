@@ -132,9 +132,10 @@ baseline using the same held-out questions and endpoints for each graph.
 
 ### Validation and repair
 
-- **v0.3.0 – Validator.** Extend the Rust library to report SPARQL syntax
-  errors and undefined prefixes. Move the existing query safety checks to
-  Rust once tests confirm equivalent protection before execution.
+- **v0.3.0 – Validator.** Rust already checks syntax and prefixes.
+  Follow the [validation interface plan](VALIDATION.md) to classify SELECT
+  results in Rust and expose the findings to Python. Keep the existing
+  Python query restrictions until Rust passes the same safety tests.
 - **v0.4.0 – Repair agent.** Use validation and execution errors to
   revise a query. Validate each revision, limit retries, and report
   unresolved failures.
