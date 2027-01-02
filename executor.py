@@ -38,6 +38,27 @@ def check_query(text):
     check(tree)
 
 
+def health_query(graph: dict) -> str:
+    query = graph.get("health_query")
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError(
+            "Configure a SELECT health_query for this graph in config.toml."
+        )
+    return query
+
+
+def check_endpoint(endpoint: str, query: str) -> None:
+    """Require a graph-specific witness, even if the server responds with HTTP 200."""
+    try:
+        result = execute_query(endpoint, query, timeout=15)
+    except RuntimeError as error:
+        raise RuntimeError(f"Endpoint health check failed: {error}") from error
+    rows = result["results"]["bindings"]
+    items = (row["item"] for row in rows if "item" in row)
+    if not any(item["type"] == "uri" and item["value"].strip() for item in items):
+        raise RuntimeError("Endpoint health check failed: no resource bound to ?item.")
+
+
 def execute_query(
     endpoint: str, query: str, *, timeout: float = 60, timings: dict | None = None
 ) -> dict:

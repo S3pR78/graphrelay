@@ -29,6 +29,7 @@ def full_project(tmp_path, monkeypatch):
     monkeypatch.setattr(
         evaluation, "aksw", lambda *_: pytest.fail("Unexpected AKSW call")
     )
+    monkeypatch.setattr(evaluation, "check_endpoint", lambda *_: None)
     return tmp_path
 
 
@@ -70,6 +71,9 @@ def read(path):
 def test_shared_benchmark_preview_is_offline(
     full_project, monkeypatch, capsys, language
 ):
+    monkeypatch.setattr(
+        evaluation, "check_endpoint", lambda *_: pytest.fail("Unexpected health check")
+    )
     ids = [143, 32, 135, 171, 40, 160, 168, 110, 120, 56]
     previews = {}
     for graph in ("dbpedia", "wikidata"):
@@ -128,6 +132,35 @@ def test_declared_service_still_blocked_by_evaluation():
     assert graphrelay_core.validate_query(query) is None
     with pytest.raises(ValueError, match="SERVICE and FROM"):
         evaluation.check_query(query)
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_unhealthy_endpoint_stops_before_run(project, monkeypatch, capsys, saved):
+    def fail_check(endpoint, query):
+        assert endpoint == "https://dbpedia.org/sparql"
+        assert "ontology/capital" in query
+        raise RuntimeError("Endpoint health check failed: no data.")
+
+    def version(*args):
+        assert args == ("--version",)
+        return "text2sparql 2.1.0 (Python 3.12)"
+
+    monkeypatch.setattr(evaluation, "aksw", version)
+    monkeypatch.setattr(evaluation, "check_endpoint", fail_check)
+    options = []
+    if saved:
+        path = project / "answers.json"
+        path.write_text(
+            json.dumps([{"qname": "qald9plus_dbpedia:143-de", "query": PREDICTION}])
+        )
+        options = ["--answers", str(path)]
+    else:
+        monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    with pytest.raises(SystemExit) as exc:
+        run(monkeypatch, "dbpedia", *options)
+    assert exc.value.code == 1
+    assert "health check failed" in capsys.readouterr().err
+    assert not (project / "results").exists()
 
 
 def test_preview_extracts_saved_query_offline(project, monkeypatch, capsys):

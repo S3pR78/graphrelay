@@ -3,6 +3,7 @@ model = "openai/gpt-4.1-mini"
 
 [graphs.dbpedia]
 endpoint = "https://dbpedia.org/sparql"
+health_query = "SELECT ?item WHERE { ?item <http://dbpedia.org/ontology/capital> ?capital } LIMIT 1"
 
 [graphs.dbpedia.prefixes]
 dbo = "http://dbpedia.org/ontology/"
@@ -10,6 +11,7 @@ dbr = "http://dbpedia.org/resource/"
 
 [graphs.wikidata]
 endpoint = "https://query.wikidata.org/sparql"
+health_query = "SELECT ?item WHERE { ?item <http://www.wikidata.org/prop/direct/P31> <http://www.wikidata.org/entity/Q5> } LIMIT 1"
 
 [graphs.wikidata.prefixes]
 wd = "http://www.wikidata.org/entity/"
@@ -17,6 +19,7 @@ wdt = "http://www.wikidata.org/prop/direct/"
 
 [graphs.orkg]
 endpoint = "https://orkg.org/triplestore/sparql"
+health_query = "SELECT ?item WHERE { ?item <http://orkg.org/orkg/predicate/P31> ?contribution } LIMIT 1"
 
 [graphs.orkg.prefixes]
 orkgr = "http://orkg.org/orkg/resource/"

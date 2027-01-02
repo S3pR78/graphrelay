@@ -67,6 +67,25 @@ model = "recursive/flint-v1.1:free"
 Repeat the dry run to confirm the new model ID, then send the same prompt.
 If you see HTTP 429, wait for the suggested retry interval, if provided.
 
+## Check endpoint data
+
+With the SPARQL dependencies installed, preview the check offline or run it
+without an OpenRouter key.
+
+```bash
+python cli.py health --graph orkg --dry-run
+python cli.py health --graph orkg
+```
+
+For each graph, set a read-only `health_query` in `config.toml` that returns a
+resource URI as `?item`. Use a graph-specific pattern and `LIMIT 1`. The check
+uses the SELECT executor with a 15-second timeout. It confirms the presence
+of sample data. Coverage and freshness still need separate checks.
+
+Live `evaluate` runs (including `--answers`) check once before creating a run
+or calling the model. A failed check exits with an error and produces no
+scores. Dry runs stay offline. Interactive commands skip this check.
+
 ## Ask a question
 
 Use the [OpenRouter setup](#send-a-prompt) and the Python environment with
